@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.8.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.9.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -157,7 +157,7 @@ function pintar(d, estado) {
   h.push(...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
   const rel = tarjetaReloj(d); if (rel) h.push(rel);
   h.push(el('h2', '', '📅 Agendado'), ...(d.agenda.length ? d.agenda.map(agendado) : [el('p', 's', 'Nada por ahora.')]));
-  h.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => el('div', '', t))) : el('p', 's', 'Hoy no hay tareas.'));
+  h.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
   h.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
   cuerpo.replaceChildren(...h);
 }
@@ -183,6 +183,8 @@ function tarjetaNavegador() {
   s.onchange = () => memo.poner('navegador', s.value);
   return el('div', 'c', el('b', '', '🌐 Botones que abren la app de la PC'), el('div', 'g', el('span', '', 'Abrir con'), s), el('div', 's l', 'Elegí donde tenés guardada la contraseña, así entrás con tu cara. Vale para este dispositivo.'));
 }
+/** ▶️ Lo que largás vos desde la app de la PC: el botón va en la propuesta y también cuando ya está agendado. */
+function enlaceDe(titulo) { const u = Isa.enlaceDe(memo.leer('datos') || {}, titulo); return u ? enlace('▶️ Hacerlo ahora', u) : null; }
 function tarjeta(p, ahora, pc) {
   const dArg = pc && new Date(pc.ms - 3 * 36e5).toISOString().slice(0, 10);      // 🔌 ese día la PC ya va a estar prendida para otro robot
   if (pc && p.dias.some(d => d.fecha === dArg)) p = { ...p, sugerido: dArg }; else pc = null;
@@ -203,14 +205,14 @@ function tarjeta(p, ahora, pc) {
     await hacer(t, e, 'responder', p.clave, accion, ms);
   };
   if (p.lineas.length) t.append(el('div', 'f tot', el('span', '', 'Total'), el('span', '', plata(p.total))));
-  t.append(el('div', 's', p.nota), el('div', 'g', p.evento === 'facturar' && ahora ? enlace('▶️ Hacerlo ahora', ahora.url) : null, dia, otro, el('span', 's', 'A qué hora (la tuya)'), hora, boton('📅 Agendar', 'm w', mandar('agendar')), boton('⏰ Mañana me decís', 'w', mandar('despues'))), e);
+  t.append(el('div', 's', p.nota), el('div', 'g', p.evento === 'facturar' && ahora ? enlace('▶️ Hacerlo ahora', ahora.url) : enlaceDe(p.titulo), dia, otro, el('span', 's', 'A qué hora (la tuya)'), hora, boton('📅 Agendar', 'm w', mandar('agendar')), boton('⏰ Mañana me decís', 'w', mandar('despues'))), e);
   return t;
 }
 /** Un robot con llave al que ya le pasó la hora y sigue agendado: no se hizo. */
 const sinHacer = a => !!a.llave && !a.llave.dada && !a.mandada && a.ms < Date.now() - 3e5;
 function agendado(a) {
   const e = el('div', 's'), t = el('div', 'c' + (a.atrasado ? ' at' : ''), el('b', '', a.titulo), el('div', 's', cuando(a.ms) + (sinHacer(a) ? ' · ya pasó y no se hizo' : a.atrasado ? ' · quedó atrasado' : '')));
-  if (a.id && (a.llave || a.mandada || Isa.esVep(a.titulo))) { const p = pideLlave(a, e); if (p) t.append(p); }
+  const p = a.id && (a.llave || a.mandada || Isa.esVep(a.titulo)) ? pideLlave(a, e) : null, ya = p ? null : enlaceDe(a.titulo); if (p) t.append(p); if (ya) t.append(el('div', 'g', ya));
   if (a.id) t.append(el('div', 'g', boton('✔ Hecho', '', () => hacer(t, e, 'mover', a.id, 'hecho')), boton('⏩ Mañana', '', () => hacer(t, e, 'mover', a.id, 'manana'))), e);
   return t;
 }
@@ -392,7 +394,7 @@ function escuchar(mostrar) {
   return new Promise(ok => {
     const r = new (window.SpeechRecognition || window.webkitSpeechRecognition)(), pasos = [];
     let oyo = '', otras = [], fallo = '';
-    const fin = trabado => { clearTimeout(reloj); ok({ oyo, otras, fallo, pasos, trabado }); }, reloj = setTimeout(() => fin(true), 25000);
+    const fin = trabado => { clearTimeout(reloj); ok({ oyo, otras, fallo, pasos, trabado }); }, reloj = setTimeout(() => { fin(!oyo); try { r.abort(); } catch (x) { /* ya estaba cortado */ } }, 25000);      // si algo oyó, vale: antes lo tiraba
     r.lang = 'es-AR'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 5;
     [['start', 'arrancó'], ['audiostart', 'micrófono abierto'], ['speechstart', 'oyó una voz']].forEach(([k, n]) => { r['on' + k] = () => { pasos.push(n); if (k === 'audiostart') mostrar('Hablá ahora…'); }; });
     r.onresult = x => {
@@ -501,19 +503,21 @@ async function hablar() {
       if (!charla.tocado) await decir(r.voz || r.decir);
       if (r.fin || (charla.cortar && !charla.tocado)) break;
       let txt = charla.tocado, oye = null, otras = null, oido = false;
-      if (!txt) {
+      for (let vez = 1; !txt && vez <= 2; vez++) {            // si el iPhone se cuelga, prueba una vez más sola (25/12/2026)
         await espera(400);
         const g = globoEscucha();
         oye = escuchar(x => { g.textContent = x; });
         const o = await Promise.race([oye, new Promise(ok => { charla.tocar = () => ok(null); })]);
         charla.tocar = null; g.remove(); txt = charla.tocado;
         if (!txt && o) {
-          if (o.trabado) { globo('isa', 'El iPhone dejó de escucharme. Cerrá la app, abrila de nuevo y seguimos.'); break; }
-          if (/not-allowed/.test(o.fallo)) { globo('isa', 'No tengo permiso para el micrófono. Se cambia en Ajustes → Daniela.'); break; }
-          if (!o.oyo) { globo('isa', 'No escuché nada, así que corto acá. Tocá 🎤 cuando quieras.'); break; }
+          if (o.trabado && vez === 1 && !charla.cortar) continue;
+          if (o.trabado) { globo('isa', 'El iPhone dejó de escucharme. Cerrá la app, abrila de nuevo y seguimos.'); charla.cortar = true; break; }
+          if (/not-allowed/.test(o.fallo)) { globo('isa', 'No tengo permiso para el micrófono. Se cambia en Ajustes → Daniela.'); charla.cortar = true; break; }
+          if (!o.oyo) { globo('isa', 'No escuché nada, así que corto acá. Tocá 🎤 cuando quieras.'); charla.cortar = true; break; }
           txt = o.oyo; otras = o.otras; oido = true;
         }
       }
+      if (!txt) break;                                        // ya le dijo por qué corta
       charla.tocado = null; globo('yo', txt);
       r = await responder(txt, otras, oido);
       if (oye) await oye;                                     // si tocaste un botón, la escucha tiene que terminar sola antes de hablar

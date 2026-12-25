@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.10.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.11.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -292,7 +292,7 @@ async function config() {
   disp.append(el('div', 's l', '🔕 Silenciado sigue conectado y lo podés usar igual, pero no suena.'), el('div', 's l', 'Para conectar otro o resetear todos: app de la PC → 📱 Dispositivos.'));
   cuerpo.replaceChildren(volver, el('div', 'c', el('b', '', '⚙️ Configuración'), el('div', 'g', el('span', '', '☀️ Saludo a las'), hora, el('span', '', 'Fin de semana'), finde,
     el('span', '', '💡 Avisos durante el día'), dia, el('span', '', 'Avisar hasta las'), hasta, boton('💾 Guardar', 'm w', guardar)),
-    el('div', 's l', 'Es la hora de donde estás (' + r.zona.split('/').pop().replace(/_/g, ' ') + '). Puede llegar hasta 15 minutos después.'), e), disp, tarjetaCara(), ...(r.ia ? [tarjetaIA(r.ia)] : []), ...(esIOS ? [tarjetaNavegador()] : []), tarjetaVoz(), tarjetaEquipo());
+    el('div', 's l', 'Es la hora de donde estás (' + r.zona.split('/').pop().replace(/_/g, ' ') + '). Puede llegar hasta 15 minutos después.'), e), disp, tarjetaCara(), ...(r.ia ? [tarjetaIA(r.ia)] : []), ...[tarjetaGasto(memo.leer('datos'))].filter(Boolean), ...(esIOS ? [tarjetaNavegador()] : []), tarjetaVoz(), tarjetaEquipo());
 }
 
 /** 🔑 Activar la llave con la cara (cara.js). Un toque por paso: el iPhone pide un toque cada vez que muestra la cara. */
@@ -565,6 +565,14 @@ async function hablar() {
 }
 function globoEscucha() { const g = el('div', 'globo yo oyendo', 'Hablá ahora…'); globos.append(g); globos.scrollTop = globos.scrollHeight; return g; }
 
+/** 💰 Lo que va gastando el equipo en IA. */
+function tarjetaGasto(d) {
+  const g = d && Isa.gasto(d, new Date()); if (!g) return null;
+  const t = el('div', 'c', el('b', '', '💰 IA del equipo'), el('div', 'f', el('span', '', 'Este mes'), el('span', '', Isa.usd(g.van) + (g.tope ? ' de ' + Isa.usd(g.tope) : ''))));
+  g.quien.filter(x => x.usd || x.tope).sort((a, b) => (b.usd || 0) - (a.usd || 0)).forEach(x => t.append(el('div', 'f', el('span', '', x.n.charAt(0).toUpperCase() + x.n.slice(1)), el('span', '', (x.usd ? Isa.usd(x.usd) : 'cero') + (x.tope ? ' de ' + Isa.usd(x.tope) : '')))));
+  t.append(el('div', 's l', 'Se cambia hablando: «el equipo puede gastar 3 dólares por mes» o «al Vigía no le des más de 50 centavos».'));
+  return t;
+}
 function tarjetaIA(x) {
   const us = n => 'US$ ' + n.toFixed(n < 0.1 ? 3 : 2).replace('.', ',');
   return el('div', 'c', el('b', '', '🧠 IA de Daniela'), el('div', 'l', !x.clave ? 'Todavía sin la clave: entiende con las reglas de siempre.' : x.usd >= x.tope ? 'Llegó al tope de este mes: hasta el 1° entiende con las reglas de siempre.' : x.fallo ? '⚠️ La última vez no anduvo: ' + x.fallo + '. Mientras tanto usa las reglas de siempre.' : 'Prendida.'),

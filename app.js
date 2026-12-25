@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.9.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.10.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -156,10 +156,48 @@ function pintar(d, estado) {
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
   h.push(...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
   const rel = tarjetaReloj(d); if (rel) h.push(rel);
+  h.push(tarjetaCuaderno(d));
   h.push(el('h2', '', '📅 Agendado'), ...(d.agenda.length ? d.agenda.map(agendado) : [el('p', 's', 'Nada por ahora.')]));
   h.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
   h.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
   cuerpo.replaceChildren(...h);
+}
+// 📓 El cuaderno (Pablo, 25/12/2026). Tocás una anotación y elegís; en la charla salen con el número que podés decir.
+let abierta = '';
+function anotacion(x, num, tras) {
+  const t = el('div', 'an'), cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, x.con || x.k === 'sug' ? (i => { i.src = 'caras/' + (x.con || x.de) + '.svg'; i.alt = ''; return i; })(el('img', 'cara')) : null,
+    el('div', '', x.t, el('div', 's', [x.c, x.f ? cuandoDia(x.f) : '', x.k === 'sug' ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : ''].filter(Boolean).join(' · ')))), e = el('div', 's');
+  const manda = op => hacerNota(t, e, op, tras), abrir = () => {
+    if (t.querySelector('.g')) { t.querySelectorAll('.det').forEach(y => y.remove()); abierta = ''; return; }
+    abierta = x.id;
+    const dia = el('input', 'w'), con = el('select', 'w'); dia.type = 'date'; dia.value = x.f || ''; dia.setAttribute('aria-label', 'Para qué día'); dia.onchange = () => dia.value && manda('dia|' + x.id + '|' + dia.value);
+    [['', 'La vemos vos y yo'], ...Object.entries(Isa.AVATAR).map(([k, v]) => [k, 'Que lo vea ' + v])].forEach(([k, v]) => con.append(new Option(v, k, false, k === (x.con || '')))); con.onchange = () => manda('con|' + x.id + '|' + con.value);
+    const g = el('div', 'g det', ...(x.k === 'sug' ? [boton('✔ Implementar', 'm', () => manda('si|' + x.id)), boton('✖ No me sirve', '', () => manda('no|' + x.id))] : [boton('✔ Ya la hice', 'm', () => manda('hecho|' + x.id)), boton('🗑️ Borrar', '', () => manda('borrar|' + x.id))]), el('span', 's', 'Pasarla al día'), dia, x.k === 'sug' ? null : con);
+    dia.className = ''; t.append(...[x.d ? el('div', 's l det', x.d) : null, g].filter(Boolean));
+  };
+  cab.onclick = abrir; cab.setAttribute('role', 'button'); cab.tabIndex = 0; cab.onkeydown = y => { if (y.key === 'Enter') abrir(); };
+  t.append(cab); if (!num && abierta === x.id) abrir(); t.append(e);
+  return t;
+}
+const cuandoDia = f => new Date(f + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+async function hacerNota(t, e, op, tras) {
+  const bs = [...t.querySelectorAll('button,input,select')]; bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…'; abierta = '';
+  try { await llamar('pendiente', 'CUADERNO|' + op); if (tras) { t.classList.add('ya'); t.querySelectorAll('.det').forEach(y => y.remove()); e.textContent = '✅ Listo'; } await inicio(); }
+  catch (x) { e.textContent = '⚠️ No se hizo: ' + x.message; bs.forEach(b => { b.disabled = false; }); }
+}
+let todoElCuaderno = false;
+function tarjetaCuaderno(d) {
+  const l = Isa.abiertas(d), v = todoElCuaderno ? l : l.slice(0, 6), t = el('div', 'c', el('b', '', '📓 El cuaderno'), l.length ? null : el('div', 's', 'Sin nada anotado. Decime «tomá nota» y lo que sea.'), ...v.map(x => anotacion(x)));
+  if (l.length > 6) t.append(boton(todoElCuaderno ? 'Ver menos' : 'Ver las ' + l.length, '', () => { todoElCuaderno = !todoElCuaderno; pintar(memo.leer('datos') || d); }));
+  const h = Isa.cuaderno(d).filter(x => x.h);
+  if (h.length) { const s = el('details', 's', el('summary', '', 'Lo hecho (' + h.length + ')'), ...h.map(x => el('div', '', '✔ ' + x.h.slice(0, 5) + ' · ' + x.t))); t.append(s); }
+  return t;
+}
+/** En la charla: la lista numerada, con los mismos botones. */
+function listaCuaderno(ids) {
+  if (!ids || !ids.length) return;
+  const l = Isa.cuaderno(memo.leer('datos') || {});
+  globos.append(el('div', 'c', ...ids.map((id, i) => { const x = l.find(y => y.id === id); return x ? anotacion(x, i + 1, true) : null; }))); globos.scrollTop = globos.scrollHeight;
 }
 // 🔌 Prender la app de la PC (Pablo, 25/12/2026: sin el botón suelto). La PC contesta con un aviso «prender-…».
 function tarjetaPC(d) {
@@ -464,7 +502,8 @@ async function responder(txt, otras, oido) {
   }
   if (r.accion) {
     const g = globo('isa', 'Un segundo…');
-    try { await llamar(r.accion.f, ...r.accion.a);
+    try { for (const x of r.ademas || []) await llamar(x.f, ...x.a);      // primero el calendario: si falla, no se tacha
+      await llamar(r.accion.f, ...r.accion.a);
       if (/^PRENDER\|/.test(r.accion.a[0])) { memo.poner('prender', Number(r.accion.a[0].slice(8))); [90, 200, 370].forEach(s => setTimeout(() => { if (pantalla === 'inicio' && !charla.activa) inicio(); }, s * 1000)); }
       r = { ...r, decir: r.listo, voz: r.listoVoz }; charla.fresco = inicio();
       if (conCara() && typeof r.accion.a[r.accion.a.length - 1] === 'number') { await Promise.race([charla.fresco, espera(8000)]); const p = Isa.pideLlave(memo.leer('datos'), r.accion.a[r.accion.a.length - 1]); if (p) { r = { ...r, ...p }; charla.estado = r.estado; } } }
@@ -482,7 +521,7 @@ async function mandar(txt) {
   try {
     globo('yo', txt);
     if (!charla.fresco) charla.fresco = inicio();
-    const r = await responder(txt); globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara);
+    const r = await responder(txt); globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara); listaCuaderno(r.lista);
   } finally { charla.ocupada = false; botonBorrar.hidden = false; }
 }
 /** Un toque y charlan: Daniela habla, escucha, contesta y vuelve a escuchar, hasta que te despedís o te quedás callado. */
@@ -499,7 +538,7 @@ async function hablar() {
   charla.fresco = inicio();
   try {
     for (;;) {
-      globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara);
+      globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara); listaCuaderno(r.lista);
       if (!charla.tocado) await decir(r.voz || r.decir);
       if (r.fin || (charla.cortar && !charla.tocado)) break;
       let txt = charla.tocado, oye = null, otras = null, oido = false;

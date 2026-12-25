@@ -1,0 +1,564 @@
+// La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
+// El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
+const VERSION = '2.8.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+/** el('div', 'clase', hijo, hijo…): los textos entran siempre como texto, nunca como HTML. */
+function el(tag, cls, ...hijos) { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...hijos.filter(x => x != null && x !== '')); return e; }
+function boton(txt, cls, f) { const b = el('button', cls, txt); b.onclick = () => f(b); return b; }
+const memo = { leer(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, poner(k, v) { localStorage.setItem(k, JSON.stringify(v)); } };
+const con = () => { const c = memo.leer('conexion'); return c && c.clave ? c : null; };
+const plata = n => '$ ' + Math.round(n).toLocaleString('es-AR');
+const cuando = ms => new Date(ms).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+
+function leerCodigo(s) {
+  try {
+    const d = JSON.parse(new TextDecoder().decode(deB64u(String(s).replace(/\s+/g, ''))));
+    return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(d.u) && d.k && d.c ? d : null;
+  } catch (e) { return null; }
+}
+/** Pregunta a Google. text/plain para que el navegador no mande una consulta previa, que Apps Script no contesta. */
+async function pedir(u, q) {
+  let r;
+  try {
+    const x = await fetch(u, { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, credentials: 'omit', redirect: 'follow' });
+    r = await x.json();
+  } catch (e) { throw new Error(navigator.onLine === false ? 'no tenés internet' : 'Google no contestó, probá de nuevo'); }
+  if (r.fuera) { desconectar(); throw new Error(r.error); }
+  if (r.error) throw new Error(r.error);
+  return r.r;
+}
+function llamar(f, ...a) { const c = con(); return c ? pedir(c.u, { k: c.clave, f, a }) : Promise.reject(new Error('Este dispositivo no está conectado.')); }
+function desconectar() { ['conexion', 'datos', 'alta', 'charlaDia', 'reloj', 'quitadas', 'colaTiempo', 'prender'].forEach(k => localStorage.removeItem(k)); Cara.olvidar(); caches.delete(CAJA_VOZ); fijas.cargando = fijas.indice = null; Object.keys(mios).forEach(k => delete mios[k]); arrancar(); }
+
+// ---------------------------------------------------------------- conectar
+let pantalla = '', turno = 0;
+async function arrancar() {
+  $('hoy').textContent = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('menu').hidden = $('isa').hidden = !con();
+  if (con()) return inicio();
+  pantalla = 'conectar';
+  const c = el('div', 'c'); cuerpo.replaceChildren(c);
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    c.append(el('b', '', 'Un paso antes: ponela en la pantalla de inicio'),
+      el('div', 'l', 'Tocá Compartir → Agregar a pantalla de inicio. Después abrila desde el ícono nuevo: recién ahí el iPhone deja activar los avisos.'));
+    return;
+  }
+  const t = el('textarea'), e = el('div', 's'); t.rows = 3; t.placeholder = 'Pegá acá el código';
+  c.append(el('b', '', 'Conectar este dispositivo'), el('div', 'l', 'En la app de la PC entrá a 📱 Dispositivos, tocá «Conectar uno nuevo», copiá el código y pegalo acá. Sirve una sola vez.'),
+    t, boton('🔔 Conectar y activar avisos', 'm', b => conectar(b, t, e)), e);
+}
+function nombre() {
+  const u = navigator.userAgent;
+  return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(u) ? 'Android' : 'Computadora';
+}
+async function conectar(b, t, e) {
+  const d = leerCodigo(t.value);
+  if (!d) { e.textContent = '⚠️ Ese código no es válido. Copialo entero desde la PC.'; return; }
+  b.disabled = true; e.textContent = 'Un segundo…';
+  try {
+    // El permiso va primero: el iPhone solo lo pregunta justo después de un toque
+    if (await Notification.requestPermission() !== 'granted') throw new Error('el permiso quedó en «No». Se cambia en Ajustes → Notificaciones → Daniela');
+    await navigator.serviceWorker.register('sw.js');
+    const reg = await navigator.serviceWorker.ready;
+    let sus = await reg.pushManager.getSubscription();
+    if (sus && (!sus.options.applicationServerKey || b64u(sus.options.applicationServerKey) !== d.k)) { await sus.unsubscribe(); sus = null; }
+    if (!sus) sus = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: deB64u(d.k) });
+    const j = sus.toJSON(), alta = { c: d.c, e: j.endpoint, p: j.keys.p256dh, a: j.keys.auth, n: nombre() };
+    let r = null;
+    for (let i = 0; !r; i++) {
+      try { r = await pedir(d.u, { f: 'alta', a: [alta] }); } catch (x) {
+        if (x.message !== 'ESPERAR') throw x;
+        if (i >= 17) throw new Error('el código no llegó a Google. Fijate que la PC tenga internet y Drive andando, y pedí otro');
+        e.textContent = 'Esperando que el código llegue a Google… puede tardar un par de minutos. No cierres la app.';
+        await new Promise(s => setTimeout(s, 10000));
+      }
+    }
+    memo.poner('conexion', { u: d.u, clave: r.clave });
+    localStorage.removeItem('alta');
+    arrancar().then(() => aviso(r.aviso ? '✅ Conectado. Te mandé un aviso de prueba.' : '⚠️ Conectado, pero el aviso de prueba no salió.', !r.aviso));
+  } catch (x) { e.textContent = '⚠️ ' + x.message; b.disabled = false; }
+}
+
+// ---------------------------------------------------------------- inicio
+let msj = null;
+function aviso(txt, mal) { msj = txt ? el('div', 'c', el('span', mal ? 'mal' : 'ok', txt)) : null; const v = $('msj'); if (v) v.replaceChildren(...(msj ? [msj] : [])); }
+
+async function inicio() {
+  pantalla = 'inicio';
+  const viejo = memo.leer('datos'), mio = ++turno;
+  if (viejo) pintar(viejo, 'Actualizando…');
+  else cuerpo.replaceChildren(caja(), el('p', 's', 'Mirando qué hay…'));
+  let d;
+  try { d = await llamar('datos', Intl.DateTimeFormat().resolvedOptions().timeZone); } catch (e) {
+    if (con() && pantalla === 'inicio' && mio === turno) {
+      if (viejo) pintar(viejo, '⚠️ Esto es lo último que vi: ' + e.message + '.');
+      else cuerpo.replaceChildren(caja(), el('div', 'c', '⚠️ ' + e.message), boton('🔄 Probar de nuevo', '', inicio));
+    }
+    return;
+  }
+  memo.poner('datos', sinQuitadas(d)); anticipar(d); mandarTiempos();
+  if (pantalla === 'inicio' && mio === turno) pintar(d);       // mientras tanto pudiste entrar a ⚙️ o tocar algo
+}
+const caja = () => { const v = el('div'); v.id = 'msj'; if (msj) v.append(msj); return v; };
+
+// 📣 Los avisos ya leídos se deslizan y se van, en este dispositivo (Pablo, 25/12/2026). «¿Cómo salió…?» los sigue contando.
+function sinQuitadas(d) { const q = memo.leer('quitadas') || []; d.todas = d.todas || d.novedades || []; d.novedades = d.todas.filter(n => !q.includes(n.id)); return d; }
+function novedad(n) {
+  const suya = ['jefe', 'diablo', 'vigia'].includes(n.quien), t = el('div', 'c nov', el('span', '', (suya ? '' : '📣 ') + n.texto));      // lo del Jefe, el Vigía o el Abogado, con su cara
+  if (suya) { const i = el('img', 'cara'); i.src = 'caras/' + n.quien + '.svg'; i.alt = ''; t.classList.add('de'); t.prepend(i); }
+  let x0 = 0, y0 = 0, dx = 0, va = null;
+  const fuera = lado => {
+    memo.poner('quitadas', (memo.leer('quitadas') || []).concat(n.id).slice(-80));
+    const d = memo.leer('datos'); if (d) memo.poner('datos', sinQuitadas(d));
+    t.style.transition = 'transform .2s,opacity .2s'; t.style.transform = 'translateX(' + lado * 110 + '%)'; t.style.opacity = '0'; setTimeout(() => t.remove(), 210);
+  };
+  const b = boton('✕', 'x', () => fuera(1)); b.setAttribute('aria-label', 'Quitar este aviso'); t.append(b);
+  t.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; va = null; t.style.transition = ''; }, { passive: true });
+  t.addEventListener('touchmove', e => {
+    dx = e.touches[0].clientX - x0; const dy = e.touches[0].clientY - y0;
+    if (va === null && Math.max(Math.abs(dx), Math.abs(dy)) > 8) va = Math.abs(dx) > Math.abs(dy);      // si va para arriba o abajo, está recorriendo la pantalla
+    if (va) { t.style.transform = 'translateX(' + dx + 'px)'; t.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 320)); }
+  }, { passive: true });
+  const suelta = e => { if (va && e.type === 'touchend' && Math.abs(dx) > 90) return fuera(Math.sign(dx)); t.style.transition = 'transform .2s,opacity .2s'; t.style.transform = t.style.opacity = ''; };
+  t.addEventListener('touchend', suelta); t.addEventListener('touchcancel', suelta);
+  return t;
+}
+// ⏱️ Mi tiempo por cliente. El reloj vive en este dispositivo; lo anotado viaja a la PC. Sin internet queda en la cola y sale después.
+function ponerReloj(r) { if (r) memo.poner('reloj', r); else localStorage.removeItem('reloj'); }
+let mandandoTiempo = false;
+function anotarTiempo(cliente, desde, min) {
+  const ref = b64u(crypto.getRandomValues(new Uint8Array(6)));
+  memo.poner('colaTiempo', (memo.leer('colaTiempo') || []).concat(['TIEMPO', ref, String(cliente).replace(/\|/g, ' '), desde || Date.now() - min * 60000, min].join('|')));
+  return mandarTiempos();
+}
+async function mandarTiempos() {
+  if (mandandoTiempo) return; mandandoTiempo = true;
+  try { for (let l; (l = memo.leer('colaTiempo') || []).length;) { await llamar('pendiente', l[0]); memo.poner('colaTiempo', (memo.leer('colaTiempo') || []).slice(1)); } }      // si se repite, la PC lo reconoce por la ref
+  catch (e) { /* queda en la cola */ } finally { mandandoTiempo = false; }
+}
+function tarjetaReloj(d) {
+  const r = memo.leer('reloj');
+  if (r) return el('div', 'c p', el('b', '', '⏱️ Contando con ' + r.cliente), el('div', 's', 'Desde las ' + new Date(r.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' · ' + Isa.cuantoDicho(Math.max(0, Math.round((Date.now() - r.ms) / 60000)))),
+    el('div', 'g', boton('✔ Terminé', 'm', () => mandar('terminé')), boton('✖ No contar', '', b => { if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro?'; return; } ponerReloj(null); pintar(memo.leer('datos') || d); })));
+  if (!(d.nombres || []).length) return null;
+  const s = el('select'); [...d.nombres, Isa.ESTUDIO, Isa.LA_APP].forEach(x => s.append(new Option(x, x)));
+  return el('div', 'c', el('b', '', '⏱️ Mi tiempo'), el('div', 'g', s, boton('▶️ Arrancar', '', () => mandar('arranco con ' + s.value))));
+}
+
+function pintar(d, estado) {
+  // Si estás eligiendo día u hora, no te cambio la pantalla en la mano
+  if (!estado && cuerpo.querySelector('[data-tocado]')) return;
+  const h = [caja()];
+  if (estado) h.push(el('p', 's', estado));
+  (d.novedades || []).forEach(n => h.push(novedad(n)));
+  if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
+  h.push(...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
+  const rel = tarjetaReloj(d); if (rel) h.push(rel);
+  h.push(el('h2', '', '📅 Agendado'), ...(d.agenda.length ? d.agenda.map(agendado) : [el('p', 's', 'Nada por ahora.')]));
+  h.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => el('div', '', t))) : el('p', 's', 'Hoy no hay tareas.'));
+  h.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
+  cuerpo.replaceChildren(...h);
+}
+// 🔌 Prender la app de la PC (Pablo, 25/12/2026: sin el botón suelto). La PC contesta con un aviso «prender-…».
+function tarjetaPC(d) {
+  const p = memo.leer('prender'), contesto = (d.todas || []).some(n => n.id === 'prender-' + p), min = p ? (Date.now() - p) / 60000 : 99;
+  const pedir = boton('🔌 Prender la app de la PC', '', () => mandar('prendé la app'));
+  if (!p || contesto || min > 60) return pedir;
+  return min < 6 ? el('div', 'c', '🔌 Se lo pedí a la PC. Te aviso cuando conteste.') : el('div', 'c', el('span', 'mal', '🔌 La PC no contestó.'), el('div', 's', 'Puede estar apagada, dormida o sin internet. Desde acá no la puedo encender.'), pedir);
+}
+/** Botón que abre la app de la PC (solo dentro de Meshnet). La contraseña se pone allá, nunca acá. */
+// En el iPhone y el iPad un link común se abre en un Safari interno, donde no está la contraseña guardada en Chrome: ahí se abre con Chrome.
+const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const conChrome = () => esIOS && memo.leer('navegador') !== 'safari';
+function enlace(txt, url) {
+  const a = el('a', 'b m w', txt); a.rel = 'noopener';
+  if (!/^https?:\/\//.test(url)) return a;
+  if (conChrome()) a.href = url.replace(/^http/, 'googlechrome'); else { a.href = url; a.target = '_blank'; }
+  return a;
+}
+function tarjetaNavegador() {
+  const s = el('select'); [['chrome', 'Chrome'], ['safari', 'Safari']].forEach(([k, t]) => s.append(new Option(t, k, false, (k === 'chrome') === conChrome())));
+  s.onchange = () => memo.poner('navegador', s.value);
+  return el('div', 'c', el('b', '', '🌐 Botones que abren la app de la PC'), el('div', 'g', el('span', '', 'Abrir con'), s), el('div', 's l', 'Elegí donde tenés guardada la contraseña, así entrás con tu cara. Vale para este dispositivo.'));
+}
+function tarjeta(p, ahora, pc) {
+  const dArg = pc && new Date(pc.ms - 3 * 36e5).toISOString().slice(0, 10);      // 🔌 ese día la PC ya va a estar prendida para otro robot
+  if (pc && p.dias.some(d => d.fecha === dArg)) p = { ...p, sugerido: dArg }; else pc = null;
+  const e = el('div', 's'), dia = el('select', 'w'), otro = el('input', 'w'), hora = el('input'), t = el('div', 'c p', el('b', '', '💡 ' + p.pregunta));
+  p.lineas.forEach(l => {
+    const n = el('span', '', l.nombre), v = el('span', '');
+    if (l.nuevo) { n.append(el('span', 'mal', ' 📈 ' + (l.pct * 100).toFixed(1).replace('.', ',') + ' %')); v.append(el('span', 's', plata(l.antes) + ' → ')); }
+    v.append(plata(l.nuevo || l.antes)); t.append(el('div', 'f', n, v));
+  });
+  p.dias.forEach(d => { const o = new Option(d.texto + ' · ' + (d.cosas ? d.cosas + (d.cosas === 1 ? ' cosa' : ' cosas') : 'libre') + (d.corte ? ' · último día' : '') + (d.fecha === p.sugerido ? (pc ? ' ← la PC ya va a estar prendida' : ' ← te sugiero') : ''), d.fecha); o.selected = d.fecha === p.sugerido; dia.append(o); });
+  dia.append(new Option('Otro día…', ''));
+  otro.type = 'date'; otro.min = p.hoy; otro.max = p.maximo; otro.value = p.sugerido; otro.hidden = true; hora.type = 'time'; hora.value = pc ? String(new Date(pc.ms).getHours()).padStart(2, '0') + ':' + String(new Date(pc.ms).getMinutes()).padStart(2, '0') : '09:00';
+  dia.onchange = () => { otro.hidden = !!dia.value; };
+  t.onchange = () => { t.dataset.tocado = '1'; };
+  const mandar = accion => async () => {
+    let ms = 0;
+    if (accion === 'agendar') { ms = new Date((dia.value || otro.value) + 'T' + hora.value).getTime(); if (isNaN(ms)) { e.textContent = '⚠️ Elegí el día y la hora.'; return; } }
+    await hacer(t, e, 'responder', p.clave, accion, ms);
+  };
+  if (p.lineas.length) t.append(el('div', 'f tot', el('span', '', 'Total'), el('span', '', plata(p.total))));
+  t.append(el('div', 's', p.nota), el('div', 'g', p.evento === 'facturar' && ahora ? enlace('▶️ Hacerlo ahora', ahora.url) : null, dia, otro, el('span', 's', 'A qué hora (la tuya)'), hora, boton('📅 Agendar', 'm w', mandar('agendar')), boton('⏰ Mañana me decís', 'w', mandar('despues'))), e);
+  return t;
+}
+/** Un robot con llave al que ya le pasó la hora y sigue agendado: no se hizo. */
+const sinHacer = a => !!a.llave && !a.llave.dada && !a.mandada && a.ms < Date.now() - 3e5;
+function agendado(a) {
+  const e = el('div', 's'), t = el('div', 'c' + (a.atrasado ? ' at' : ''), el('b', '', a.titulo), el('div', 's', cuando(a.ms) + (sinHacer(a) ? ' · ya pasó y no se hizo' : a.atrasado ? ' · quedó atrasado' : '')));
+  if (a.id && (a.llave || a.mandada || Isa.esVep(a.titulo))) { const p = pideLlave(a, e); if (p) t.append(p); }
+  if (a.id) t.append(el('div', 'g', boton('✔ Hecho', '', () => hacer(t, e, 'mover', a.id, 'hecho')), boton('⏩ Mañana', '', () => hacer(t, e, 'mover', a.id, 'manana'))), e);
+  return t;
+}
+/** Manda lo que tocaste, sin dejar tocar dos veces, y vuelve a mirar. */
+async function hacer(t, e, f, ...a) {
+  const bs = [...t.querySelectorAll('button')]; bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…';
+  try { const m = await llamar(f, ...a); delete t.dataset.tocado; localStorage.removeItem('datos'); aviso(m); await inicio(); }
+  catch (x) { e.textContent = '⚠️ No se hizo: ' + x.message; bs.forEach(b => { b.disabled = false; }); }
+}
+
+// ---------------------------------------------------------------- ⚙️ configuración
+async function config() {
+  pantalla = 'config'; turno++; aviso(''); $('isa').hidden = true; charla.cortar = true;
+  const volver = boton('← Volver', '', () => arrancar());
+  cuerpo.replaceChildren(volver, el('p', 's', 'Un segundo…'));
+  let r;
+  try { r = await llamar('config'); } catch (e) { if (con()) cuerpo.replaceChildren(volver, el('div', 'c', '⚠️ ' + e.message), tarjetaVoz()); return; }
+  if (pantalla !== 'config') return;
+  const c = r.config, lista = (ops, v) => { const s = el('select'); ops.forEach(([k, t]) => s.append(new Option(t, k, false, k === v))); return s; };
+  const cuartos = []; for (let m = 0; m < 1440; m += 15) { const x = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); cuartos.push([x, x]); }
+  const hora = lista(cuartos, c.hora), hasta = lista(cuartos, c.hasta), finde = lista([['si_hay', 'Solo si hay algo'], ['siempre', 'Siempre'], ['nunca', 'Nunca']], c.finde),
+    dia = lista([['1', 'Sí'], ['', 'No, todo en el saludo']], c.dia ? '1' : ''), e = el('div', 's');
+  const guardar = async b => {
+    b.disabled = true; e.textContent = 'Un segundo…';
+    try { e.textContent = await llamar('guardar', { hora: hora.value, finde: finde.value, dia: !!dia.value, hasta: hasta.value }); } catch (x) { e.textContent = '⚠️ No se guardó: ' + x.message; }
+    b.disabled = false;
+  };
+  const disp = el('div', 'c', el('b', '', '📱 Dispositivos conectados'));
+  r.dispositivos.forEach(d => {
+    const m = el('div', 's'), mio = d.id === r.yo;
+    const mandar = accion => async b => {
+      if (accion === 'quitar' && !b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro? Tocá otra vez'; return; }
+      b.disabled = true;
+      try { m.textContent = await llamar('dispositivo', d.id, accion); if (accion === 'quitar') return mio ? desconectar() : config(); if (accion !== 'probar') { await espera(1200); return config(); } } catch (x) { m.textContent = '⚠️ ' + x.message; }
+      b.disabled = false;
+    };
+    disp.append(el('div', 'l', (d.silencio ? '🔕 ' : '') + d.nombre + (mio ? ' (este)' : ''), el('span', 's', d.desde ? ' desde el ' + d.desde : '')), el('div', 'g', boton('🔔 Probar', '', mandar('probar')), boton(d.silencio ? '🔔 Activar' : '🔕 Silenciar', '', mandar(d.silencio ? 'activar' : 'silenciar')), boton('✖ Quitar', '', mandar('quitar'))), m);
+  });
+  disp.append(el('div', 's l', '🔕 Silenciado sigue conectado y lo podés usar igual, pero no suena.'), el('div', 's l', 'Para conectar otro o resetear todos: app de la PC → 📱 Dispositivos.'));
+  cuerpo.replaceChildren(volver, el('div', 'c', el('b', '', '⚙️ Configuración'), el('div', 'g', el('span', '', '☀️ Saludo a las'), hora, el('span', '', 'Fin de semana'), finde,
+    el('span', '', '💡 Avisos durante el día'), dia, el('span', '', 'Avisar hasta las'), hasta, boton('💾 Guardar', 'm w', guardar)),
+    el('div', 's l', 'Es la hora de donde estás (' + r.zona.split('/').pop().replace(/_/g, ' ') + '). Puede llegar hasta 15 minutos después.'), e), disp, tarjetaCara(), ...(r.ia ? [tarjetaIA(r.ia)] : []), ...(esIOS ? [tarjetaNavegador()] : []), tarjetaVoz(), tarjetaEquipo());
+}
+
+/** 🔑 Activar la llave con la cara (cara.js). Un toque por paso: el iPhone pide un toque cada vez que muestra la cara. */
+function tarjetaCara() {
+  const m = el('div', 's l'), g = el('div'), dibujar = async () => {
+    const d = memo.leer('datos') || {}, est = Cara.estado(d);
+    const paso = (txt, f) => el('div', 'g', boton(txt, 'm w', async b => { b.disabled = true; m.textContent = 'Un segundo…'; try { m.textContent = await f(); } catch (x) { m.textContent = '⚠️ No salió: ' + Cara.motivo(x) + '.'; } dibujar(); }));
+    if (!Cara.puede()) g.replaceChildren(el('div', 's l', 'Este dispositivo no lo permite.'));
+    else if (est === 'nada') g.replaceChildren(paso('1. Crear la llave', async () => { await Cara.crear(); await Cara.mio(); return '✅ Creada. Falta activarla.'; }));
+    else if (est === 'activa') g.replaceChildren(el('div', 'l ok', '✅ Activada. Cuando algo necesite tu llave, te muestro el botón.'));
+    else if (!d.cara) g.replaceChildren(el('div', 's l', 'La PC todavía no me pasó lo que necesito. Prendela, esperá unos minutos y volvé a entrar acá.'));
+    else if (est === 'creada') g.replaceChildren(paso('🙂 Activar', async () => { const x = await Cara.activar(d); await llamar('llave', 'cara_alta', '', x); return ''; }));
+    else g.replaceChildren(el('div', 'l', 'Falta un paso en la PC: entrá a 📱 Dispositivos y fijate que el número sea este mismo.'), el('div', 'num', await Cara.codigo()),
+      el('div', 'g', enlace('📱 Abrir Dispositivos', (d.app || '') + '/dispositivos')), paso('🔄 Ya lo activé', async () => { memo.poner('datos', sinQuitadas(await llamar('datos', Intl.DateTimeFormat().resolvedOptions().timeZone))); return Cara.estado(memo.leer('datos')) === 'activa' ? '' : 'Todavía no me llegó. Puede tardar un par de minutos.'; }),
+      paso('Mandar el pedido de nuevo', async () => { await llamar('llave', 'cara_alta', '', await Cara.activar(d)); return 'Listo, lo mandé.'; }));
+  };
+  dibujar();
+  return el('div', 'c', el('b', '', '🔑 Llave con la cara'), el('div', 's l', 'Aprobás acá mismo, sin entrar a la app de la PC. Tu clave de ARCA nunca sale de la PC.'), g, m);
+}
+/** ¿A esto agendado le falta la llave, y se la podés dar con la cara? */
+const conCara = () => Cara.puede() && Cara.estado(memo.leer('datos')) === 'activa';
+/** Mira tu cara y manda la llave. Sirve para lo de la pantalla y para los botones de la charla. */
+function botonCara(a, listo, falla) {
+  return boton(sinHacer(a) ? '🙂 Hacerlo ahora con mi cara' : '🙂 Dar la llave con mi cara', 'm w', async b => {
+    b.disabled = true;
+    try { const m = await llamar('llave', 'llave', a.id, await Cara.dar(memo.leer('datos'), a)); b.remove(); charla.fresco = inicio(); listo(m); }
+    catch (x) { b.disabled = false; falla('⚠️ No te pude tomar la llave: ' + Cara.motivo(x) + '.'); }
+  });
+}
+function pideLlave(a, e) {
+  const l = a.llave || {}, ya = t => el('div', 'l ok', t);
+  if (l.dada) return ya(l.fija ? '🔑 Ya tengo tu llave. Lo hago a esa hora, o cuando prendas la PC.' : '🔑 Ya tengo la llave: arranco sola a esa hora. Dejá la PC enchufada.');
+  if (a.mandada) return ya('🔑 Ya me diste la llave. La PC la toma en unos minutos, si está prendida.');
+  if (l.no) return el('div', 'l', '⚠️ ' + l.no);
+  const ojo = l.cambio ? el('div', 'l', '⚠️ Cambió desde que me diste la llave. ' + l.cambio + ' Si está bien, dámela de nuevo.') : null;
+  const ver = (l.detalle || []).map(([n, v]) => el('div', 'f', el('span', '', n), v ? el('span', '', plata(v)) : null));
+  if (conCara() && (!a.llave || l.cara)) return el('div', '', ojo, ...ver, sinHacer(a) ? el('div', 'l', '🔑 Si me das la llave, lo hago ahora mismo, no hace falta agendarlo de nuevo. Dejá la PC prendida.') : null, el('div', 'g', botonCara(a, aviso, t => { e.textContent = t; })));
+  if (a.llave && a.ms - Date.now() > 864e5) return el('div', 's l', '🔑 Ese día te pido la llave.');
+  return a.llave ? el('div', '', el('div', 'l', a.atrasado ? '🔑 Prendé la PC y dame la llave: lo hago enseguida.' : '🔑 Prendé la PC y dame la llave: si no, no lo puedo hacer.'), el('div', 'g', enlace('🔑 Dar la llave', l.url))) : null;
+}
+
+// ---------------------------------------------------------------- 🎤 la charla con Daniela (lo que entiende está en isa.js)
+// Error de iOS 27 (bugs.webkit.org 321436): si una escucha se corta con stop() o abort(), las siguientes quedan sordas hasta
+// cerrar la app. Lo que anda: decir una frase, escuchar recién cuando termina, y dejar que la escucha termine SOLA. No agregar cortes.
+const espera = ms => new Promise(s => setTimeout(s, ms));
+// 🔊 Daniela no se inventa en el iPhone: suena lo que ya está grabado (voz.js). Lo tuyo lo graba la PC y llega por tu Google.
+const CAJA_VOZ = 'voz', fijas = { indice: null, datos: null, cargando: null }, parlante = new Audio();
+const deB64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+/** Lo que dice siempre. Se baja una vez por versión y queda en el dispositivo. */
+function cargarFijas() {
+  if (!fijas.cargando) fijas.cargando = (async () => {
+    const c = await caches.open(CAJA_VOZ), traer = async u => { const v = u + '?v=' + VOZ; let x = await c.match(v); if (!x) { x = await fetch(v); if (!x.ok) throw new Error('voz'); await c.put(v, x.clone()); } return x; };
+    const [i, b] = await Promise.all([traer('voz/fijas.json'), traer('voz/fijas.bin')]);
+    fijas.datos = new Uint8Array(await b.arrayBuffer()); fijas.indice = await i.json();
+    for (const k of await c.keys()) if (/\/voz\/fijas\./.test(k.url) && !k.url.endsWith('?v=' + VOZ)) c.delete(k);
+  })().catch(() => { fijas.cargando = null; });
+  return fijas.cargando;
+}
+const mios = {};                                             // lo tuyo, ya grabado: clave → bytes
+const dirMio = k => './mia/' + encodeURIComponent(k);
+async function buscarMio(k) {
+  if (mios[k]) return mios[k];
+  const x = await (await caches.open(CAJA_VOZ)).match(dirMio(k));
+  return x ? (mios[k] = new Uint8Array(await x.arrayBuffer())) : null;
+}
+const variantes = k => ['.', ',', '?', '!'].map(p => k.slice(0, -1) + p);
+async function trozo(x) {
+  for (const k of [x.k, ...variantes(x.k)]) { const f = fijas.indice[k]; if (f) return fijas.datos.subarray(f[0], f[0] + f[1]); const m = await buscarMio(k); if (m && m.length) return m; }
+  return null;
+}
+/** Le pide a tu Google lo que falta. Lo que todavía no está grabado queda anotado y la PC lo graba cuando está prendida. */
+async function pedirVoz(textos) {
+  try {
+    await cargarFijas(); if (!fijas.indice) return;
+    const faltan = [], vistos = new Set();
+    for (const t of textos) for (const x of Voz.trozos(t)) if (!vistos.has(x.k)) { vistos.add(x.k); if (!fijas.indice[x.k] && (x.mio || !variantes(x.k).some(k => fijas.indice[k])) && !(await buscarMio(x.k))) faltan.push(x.k); }
+    for (let i = 0; i < faltan.length && i < 240; i += 60) {
+      const r = await llamar('voz', faltan.slice(i, i + 60)), c = await caches.open(CAJA_VOZ);
+      for (const k in r) { const b = deB64(r[k]); mios[k] = b; await c.put(dirMio(k), new Response(b)); }
+    }
+  } catch (e) { /* sin internet o con el GAS viejo: habla con lo que tiene */ }
+}
+/** Lo que seguramente va a tener que decir hoy, así ya está grabado cuando le hables. */
+function anticipar(d) {
+  const a = new Date(), l = [], oir = p => { const r = Isa.entender(p, null, d, a); l.push(r.voz); };
+  ['qué tengo hoy', 'qué tengo mañana', 'qué tengo pasado mañana', 'qué tengo esta semana', 'qué me quedó pendiente', 'cuánto son las facturas', 'hacé las facturas'].forEach(oir);
+  (d.nombres || []).forEach(c => l.push('Empecé a contar con \u2060' + c + '\u2060.', 'Listo, lo anoté para \u2060' + c + '\u2060.'));
+  l.push(Isa.empezar(a, false, d, []).voz || '');
+  d.agenda.slice(0, 40).forEach(x => ['.', ',', '?'].forEach(p => l.push('Paso \u2060' + Isa.limpiar(x.titulo) + '\u2060' + p)));
+  return pedirVoz(l);
+}
+const minutosListo = (p, ms) => Promise.race([p, espera(ms)]);
+/** Dice algo y espera a que termine de decirlo. Si no tiene la voz bajada, habla la del iPhone. */
+async function decir(voz) {
+  try {
+    await minutosListo(cargarFijas(), 6000);
+    if (fijas.indice) {
+      const l = [];
+      for (const x of Voz.trozos(voz)) {
+        const b = await trozo(x) || (x.mio ? await trozo({ k: 'lo que ves en pantalla' + x.k.slice(-1) }) : null);
+        if (!b) { pedirVoz([voz]); throw new Error('falta'); }
+        l.push({ b, p: x.p });
+      }
+      if (await sonar(Voz.wav(l))) return true;
+    }
+  } catch (e) { /* sigue con la del iPhone */ }
+  return decirIphone(Voz.hablado(voz.replace(/\u2060/g, '')));
+}
+function sonar(blob) {
+  return new Promise(ok => {
+    const u = URL.createObjectURL(blob), largo = (blob.size / 2 / Voz.HZ / velocidad()) * 1000;
+    const fin = bien => { clearTimeout(reloj); clearTimeout(arranque); parlante.onended = parlante.onerror = parlante.onplaying = parlante.onpause = null; if (vieja) URL.revokeObjectURL(vieja); vieja = u; ok(bien); };
+    const reloj = setTimeout(() => { parlante.pause(); fin(true); }, largo + 5000), arranque = setTimeout(() => { parlante.pause(); fin(false); }, 4000);
+    parlante.onplaying = () => clearTimeout(arranque); parlante.onended = () => fin(true); parlante.onerror = () => fin(false);
+    parlante.src = u; parlante.defaultPlaybackRate = parlante.playbackRate = velocidad(); parlante.preservesPitch = true;
+    parlante.play().then(() => { parlante.onpause = () => { if (!parlante.ended) fin(true); }; }, () => fin(false));
+  });
+}
+/** El iPhone solo deja sonar después de un toque: con este silencio queda habilitado para toda la charla. */
+let vieja = '';      // el audio anterior se suelta recién cuando hay otro: si no, el parlante queda apuntando a nada
+function habilitarParlante() { try { parlante.src = URL.createObjectURL(Voz.wav([{ b: new Uint8Array(200), p: '' }])); parlante.play().catch(() => {}); } catch (e) {} }
+function callar() { parlante.pause(); if (window.speechSynthesis) speechSynthesis.cancel(); }
+let frase = null;                                            // guardada acá: si se pierde, el iPhone corta la voz
+function decirIphone(txt) {
+  return new Promise(ok => {
+    if (!window.speechSynthesis) return ok(false);
+    speechSynthesis.cancel();
+    frase = new SpeechSynthesisUtterance(txt); frase.lang = 'es-AR'; frase.rate = velocidad();
+    const reloj = setTimeout(() => { speechSynthesis.cancel(); ok(false); }, 4000 + txt.length * 150);   // si no avisa que terminó, traba las próximas
+    frase.onend = () => { clearTimeout(reloj); ok(true); };
+    frase.onerror = () => { clearTimeout(reloj); ok(false); };
+    speechSynthesis.speak(frase);
+  });
+}
+/** Escucha una frase. Nunca la corta: si el iPhone no avisa que terminó, deja de esperar y lo cuenta en «trabado». */
+function escuchar(mostrar) {
+  return new Promise(ok => {
+    const r = new (window.SpeechRecognition || window.webkitSpeechRecognition)(), pasos = [];
+    let oyo = '', otras = [], fallo = '';
+    const fin = trabado => { clearTimeout(reloj); ok({ oyo, otras, fallo, pasos, trabado }); }, reloj = setTimeout(() => fin(true), 25000);
+    r.lang = 'es-AR'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 5;
+    [['start', 'arrancó'], ['audiostart', 'micrófono abierto'], ['speechstart', 'oyó una voz']].forEach(([k, n]) => { r['on' + k] = () => { pasos.push(n); if (k === 'audiostart') mostrar('Hablá ahora…'); }; });
+    r.onresult = x => {
+      const l = [...x.results], k = Math.max(1, ...l.map(y => y.length)); oyo = l.map(y => y[0].transcript).join('');
+      otras = Array.from({ length: k }, (z, i) => l.map(y => (y[i] || y[0]).transcript).join(''));       // lo que dudó: si no entiende lo primero, Daniela prueba lo demás
+      mostrar('… ' + oyo); };
+    r.onerror = x => { fallo = x.error; };
+    r.onend = () => fin(false);
+    try { r.start(); } catch (x) { fallo = x.message; fin(false); }
+  });
+}
+const velocidad = () => Number((memo.leer('voz') || {}).ritmo2) || 1;
+
+const charla = { activa: false, cortar: false, estado: { espera: null }, tocar: null, tocado: null, fresco: null, ocupada: false, historia: [] };
+let globos, botonMic, botonBorrar;
+function armarPanel() {
+  const t = el('input'), form = el('form', 'fila'); globos = el('div', 'charla');
+  t.placeholder = 'O escribile acá…'; t.enterKeyHint = 'send'; t.autocomplete = 'off'; t.style.textAlign = 'left';
+  botonMic = boton('🎤 Hablar con Daniela', 'm', hablar);
+  botonBorrar = boton('🗑️ Borrar la charla', '', () => { if (charla.activa || charla.ocupada) return; globos.replaceChildren(); charla.estado = { espera: null }; charla.historia = []; botonBorrar.hidden = true; });
+  botonBorrar.hidden = true;
+  form.append(t, el('button', '', '➤'));
+  form.onsubmit = ev => { ev.preventDefault(); const x = t.value.trim(); if (x) { t.value = ''; t.blur(); mandar(x); } };
+  $('isa').replaceChildren(el('div', 'c', globos, botonMic, form, botonBorrar));
+}
+function globo(quien, txt, siNo, abrir, opciones, cara, deja) {
+  if (!deja) globos.querySelectorAll('.g').forEach(x => x.remove());
+  const g = el('div', 'globo ' + quien, txt); globos.append(g);
+  if (siNo) globos.append(el('div', 'g', boton('✅ Sí', 'm', () => mandar('sí')), boton('✖ No', '', () => mandar('no'))));
+  if (abrir) globos.append(el('div', 'g', enlace(abrir.txt, abrir.url)));
+  (cara || []).slice(0, 4).forEach(a => globos.append(el('div', 'g', cara.length > 1 ? el('span', 'w', a.titulo.replace(' · ', ' de ')) : null, botonCara(a, m => globo('isa', m), t => globo('isa', t, false, null, null, [a])))));
+  if (opciones) globos.append(el('div', 'g', ...opciones.map(o => boton(o, '', () => mandar(o)))));
+  while (globos.children.length > 200) globos.firstChild.remove();      // la charla entera (Pablo, 25/12/2026); se borra al empezar otra hablada o con 🗑️
+  globos.scrollTop = globos.scrollHeight;
+  return g;
+}
+const conBotones = r => !r.fin && r.estado.espera && /^(confirmar|resumen)$/.test(r.estado.espera.tipo);
+
+/** 🧠 Le pregunta a la IA qué quisiste decir. null = no contestó, llegó al tope o no sirve: valen las reglas. */
+let iaDescansa = 0;
+async function pensar(dicho, d, oido) {
+  if (Date.now() < iaDescansa) return null;
+  const g = globo('isa', 'Pensando…', false, null, null, null, true); g.classList.add('oyendo');
+  try {
+    const ahora = new Date(), x = await Promise.race([llamar('pensar', IA.SISTEMA, IA.mensaje(dicho, charla.estado, d, ahora, oido, charla.historia), IA.ESQUEMA), espera(12000)]);
+    if (!x) return null;                                     // tardó demasiado
+    if (x.no) { iaDescansa = Date.now() + (x.no === 'error' ? 60000 : 600000); return null; }
+    const o = IA.leer(x.txt);
+    return o && Isa.deIA(o, dicho, charla.estado, d, ahora);
+  } catch (e) { iaDescansa = Date.now() + 60000; return null; }
+  finally { g.remove(); }
+}
+/** Entiende, hace lo que confirmaste y devuelve qué contestar. */
+async function responder(txt, otras, oido) {
+  await Promise.race([charla.fresco, espera(7000)]);
+  const d = memo.leer('datos');
+  if (!d) return { decir: 'No pude leer tus datos. Fijate si tenés internet y probá de nuevo.', estado: { espera: null }, fin: true };
+  d.conCara = conCara(); d.reloj = memo.leer('reloj');
+  const dicho = otras && otras.length ? otras : [txt];
+  let r = Isa.entender(dicho, charla.estado, d, new Date(), oido);
+  if (!r.tiempo && !IA.alcanza(dicho, charla.estado)) r = await pensar(dicho, d, oido) || r;
+  charla.estado = r.estado;
+  if (r.tiempo) {
+    if (r.anotar) anotarTiempo(...r.anotar);
+    if (r.reloj !== undefined) ponerReloj(r.reloj);
+    if ((r.anotar || r.reloj !== undefined) && pantalla === 'inicio') pintar(memo.leer('datos'));
+  }
+  if (r.accion) {
+    const g = globo('isa', 'Un segundo…');
+    try { await llamar(r.accion.f, ...r.accion.a);
+      if (/^PRENDER\|/.test(r.accion.a[0])) { memo.poner('prender', Number(r.accion.a[0].slice(8))); [90, 200, 370].forEach(s => setTimeout(() => { if (pantalla === 'inicio' && !charla.activa) inicio(); }, s * 1000)); }
+      r = { ...r, decir: r.listo, voz: r.listoVoz }; charla.fresco = inicio();
+      if (conCara() && typeof r.accion.a[r.accion.a.length - 1] === 'number') { await Promise.race([charla.fresco, espera(8000)]); const p = Isa.pideLlave(memo.leer('datos'), r.accion.a[r.accion.a.length - 1]); if (p) { r = { ...r, ...p }; charla.estado = r.estado; } } }
+    catch (x) { charla.estado = { espera: null }; r = { decir: 'No lo pude hacer: ' + x.message + '. Pedímelo de nuevo.', voz: 'No lo pude hacer. Pedímelo de nuevo.', estado: charla.estado }; }
+    g.remove();
+  }
+  charla.historia = charla.historia.concat({ yo: txt, ella: r.decir }).slice(-6);      // para que la IA siga el hilo
+  return r;
+}
+/** Lo que escribís o tocás. En medio de una charla hablada, la sigue. */
+async function mandar(txt) {
+  if (charla.activa) { charla.tocado = txt; callar(); if (charla.tocar) charla.tocar(); return; }
+  if (charla.ocupada) return;
+  charla.ocupada = true;
+  try {
+    globo('yo', txt);
+    if (!charla.fresco) charla.fresco = inicio();
+    const r = await responder(txt); globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara);
+  } finally { charla.ocupada = false; botonBorrar.hidden = false; }
+}
+/** Un toque y charlan: Daniela habla, escucha, contesta y vuelve a escuchar, hasta que te despedís o te quedás callado. */
+async function hablar() {
+  if (charla.activa) { charla.cortar = true; botonMic.textContent = 'Termino cuando te quedes callado…'; return; }
+  if (charla.ocupada) return;
+  if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) { globo('isa', 'Este dispositivo no me deja usar el micrófono, pero me podés escribir.'); return; }
+  Object.assign(charla, { activa: true, cortar: false, tocado: null, estado: { espera: null }, historia: [] });
+  const hoy = new Date().toDateString(), primera = memo.leer('charlaDia') !== hoy;
+  memo.poner('charlaDia', hoy); habilitarParlante(); globos.replaceChildren(); botonMic.textContent = '⏹ Terminar la charla'; botonBorrar.hidden = true;
+  const antes = memo.leer('contadas') || [];
+  let r = Isa.empezar(new Date(), primera, memo.leer('datos'), antes); charla.estado = r.estado;
+  if (r.cuenta) memo.poner('contadas', antes.concat(r.cuenta).slice(-120));
+  charla.fresco = inicio();
+  try {
+    for (;;) {
+      globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara);
+      if (!charla.tocado) await decir(r.voz || r.decir);
+      if (r.fin || (charla.cortar && !charla.tocado)) break;
+      let txt = charla.tocado, oye = null, otras = null, oido = false;
+      if (!txt) {
+        await espera(400);
+        const g = globoEscucha();
+        oye = escuchar(x => { g.textContent = x; });
+        const o = await Promise.race([oye, new Promise(ok => { charla.tocar = () => ok(null); })]);
+        charla.tocar = null; g.remove(); txt = charla.tocado;
+        if (!txt && o) {
+          if (o.trabado) { globo('isa', 'El iPhone dejó de escucharme. Cerrá la app, abrila de nuevo y seguimos.'); break; }
+          if (/not-allowed/.test(o.fallo)) { globo('isa', 'No tengo permiso para el micrófono. Se cambia en Ajustes → Daniela.'); break; }
+          if (!o.oyo) { globo('isa', 'No escuché nada, así que corto acá. Tocá 🎤 cuando quieras.'); break; }
+          txt = o.oyo; otras = o.otras; oido = true;
+        }
+      }
+      charla.tocado = null; globo('yo', txt);
+      r = await responder(txt, otras, oido);
+      if (oye) await oye;                                     // si tocaste un botón, la escucha tiene que terminar sola antes de hablar
+    }
+  } finally { charla.activa = false; charla.tocar = null; botonMic.textContent = '🎤 Hablar con Daniela'; botonBorrar.hidden = false; }
+}
+function globoEscucha() { const g = el('div', 'globo yo oyendo', 'Hablá ahora…'); globos.append(g); globos.scrollTop = globos.scrollHeight; return g; }
+
+function tarjetaIA(x) {
+  const us = n => 'US$ ' + n.toFixed(n < 0.1 ? 3 : 2).replace('.', ',');
+  return el('div', 'c', el('b', '', '🧠 IA de Daniela'), el('div', 'l', !x.clave ? 'Todavía sin la clave: entiende con las reglas de siempre.' : x.usd >= x.tope ? 'Llegó al tope de este mes: hasta el 1° entiende con las reglas de siempre.' : x.fallo ? '⚠️ La última vez no anduvo: ' + x.fallo + '. Mientras tanto usa las reglas de siempre.' : 'Prendida.'),
+    el('div', 'f', el('span', '', 'Este mes'), el('span', '', us(x.usd) + ' de ' + us(x.tope))), el('div', 'f', el('span', '', 'Veces que la usé'), el('span', '', String(x.n))));
+}
+/** 👥 Quién es quién (Pablo, 25/12/2026). Los mismos textos que Avatares/Equipo.json de la PC. */
+const EQUIPO = [['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma']];
+function tarjetaEquipo() {
+  return el('div', 'c', el('b', '', '👥 El equipo'), ...EQUIPO.map(([id, nombre, rol, futuro]) => { const i = el('img', 'cara'); i.src = 'caras/' + id + '.svg'; i.alt = ''; return el('div', 'quien', i, el('div', '', el('b', '', nombre), el('div', 's', rol + (futuro ? ' · próximamente' : '')))); }));
+}
+function tarjetaVoz() {
+  const s = el('input'), n = el('span', 's');
+  Object.assign(s, { type: 'range', min: '0.8', max: '1.3', step: '0.05', value: String(velocidad()) });
+  const probar = () => { if (!charla.activa) { habilitarParlante(); decir('Hola Pablo, soy Daniela. Mañana tenés las facturas a las nueve.'); } }, ver = () => { n.textContent = Number(s.value).toFixed(2).replace('.', ','); };
+  ver(); s.oninput = ver; s.onchange = () => { memo.poner('voz', { ritmo2: s.value }); probar(); };
+  return el('div', 'c', el('b', '', '🔊 Voz de Daniela'), el('div', 'g', el('span', '', 'Velocidad '), el('span', '', '🐢 ', s, ' 🐇 ', n), boton('🔊 Escucharla', 'w', probar)),
+    el('div', 's l', 'Se guarda sola y vale para este dispositivo. Un nombre o una tarea nueva los dice cuando tu PC se los grabó; hasta entonces dice «lo que ves en pantalla». Versión de la app: ' + VERSION));
+}
+
+$('menu').onclick = () => (pantalla === 'config' ? arrancar() : config());
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', () => { if (pantalla === 'inicio') inicio(); });
+}
+/** ¿Hay una versión nueva publicada? Se actualiza sola (Pablo, 24/12/2026: el iPhone guarda la página y seguía con la vieja). Nunca en medio de una charla. */
+const quieta = () => !charla.activa && !charla.ocupada && pantalla !== 'config' && ![...document.querySelectorAll('input')].some(x => x.value);
+async function actualizarme() {
+  try {
+    const v = (/isa\.js\?v=([\d.]+)/.exec(await (await fetch(location.pathname, { cache: 'reload' })).text()) || [])[1];
+    if (!v || v === VERSION || !quieta() || sessionStorage.getItem('probe') === v) return;      // una sola vez por versión: si no cambia, no queda dando vueltas
+    sessionStorage.setItem('probe', v);
+    location.reload();
+  } catch (x) {}                                          // sin internet: sigue con la que tiene
+}
+actualizarme();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) actualizarme(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) charla.cortar = true; if (!document.hidden && pantalla === 'inicio') { aviso(''); inicio(); } });
+if (window.speechSynthesis) speechSynthesis.getVoices();       // el iPhone las carga la primera vez que se las piden
+armarPanel();
+arrancar();

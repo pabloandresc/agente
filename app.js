@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.17.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.17.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -85,10 +85,24 @@ async function conectar(b, t, e) {
 let msj = null;
 function aviso(txt, mal) { msj = txt ? el('div', 'c', el('span', mal ? 'mal' : 'ok', txt)) : null; const v = $('msj'); if (v) v.replaceChildren(...(msj ? [msj] : [])); }
 
-async function inicio() {
+/** Lo que tocaste en el cuaderno se ve al instante; viaja solo, en orden, y se suelta cuando Google lo devuelve en sus datos (Pablo, 26/12/2026:
+ *  volvía a mostrar lo viejo varios segundos y parecía que no lo había tomado). */
+let mias = [], fila = Promise.resolve(), nMia = 0;
+const fallos = {};
+const conMias = d => { d.cola = (d.cola || []).filter(c => !/^mia/.test(c.id)).concat(mias.map(m => ({ id: m.id, t: m.t }))); return d; };
+function cambiar(op, yo) {
+  const m = { id: 'mia' + (++nMia), t: 'CUADERNO|' + op, listo: false }; mias.push(m); delete fallos[yo];
+  const d = memo.leer('datos'); if (d) memo.poner('datos', conMias(d));
+  fila = fila.then(() => llamar('pendiente', m.t)).then(() => { m.listo = true; }, x => {
+    mias = mias.filter(y => y !== m); fallos[yo] = '⚠️ No se guardó: ' + x.message; const v = memo.leer('datos'); if (v) memo.poner('datos', conMias(v));
+  }).then(() => { if (pantalla === 'inicio' && !mias.some(y => !y.listo)) return inicio(true); });
+  if (d && pantalla === 'inicio') pintar(memo.leer('datos'), '', true);
+}
+async function inicio(callado) {
   pantalla = 'inicio';
   const viejo = memo.leer('datos'), mio = ++turno;
-  if (viejo) pintar(viejo, 'Actualizando…');
+  const llegaron = mias.filter(m => m.listo);              // lo que ya estaba en Google antes de preguntar vuelve en la respuesta
+  if (callado === true) { /* ya está a la vista */ } else if (viejo) pintar(viejo, 'Actualizando…');
   else cuerpo.replaceChildren(caja(), el('p', 's', 'Mirando qué hay…'));
   let d;
   try { d = await llamar('datos', Intl.DateTimeFormat().resolvedOptions().timeZone); } catch (e) {
@@ -98,7 +112,8 @@ async function inicio() {
     }
     return;
   }
-  memo.poner('datos', sinQuitadas(d)); anticipar(d); mandarTiempos();
+  if (mio !== turno && memo.leer('datos')) return;         // ya hay otra pregunta más nueva en camino
+  mias = mias.filter(m => !llegaron.includes(m)); memo.poner('datos', conMias(sinQuitadas(d))); anticipar(d); mandarTiempos();
   if (pantalla === 'inicio' && mio === turno) pintar(d);       // mientras tanto pudiste entrar a ⚙️ o tocar algo
 }
 const caja = () => { const v = el('div'); v.id = 'msj'; if (msj) v.append(msj); return v; };
@@ -159,9 +174,16 @@ function tarjetaReloj(d) {
   return el('div', 'c', el('b', '', '⏱️ Mi tiempo'), el('div', 'g', s, boton('▶️ Arrancar', '', () => mandar('arranco con ' + s.value))));
 }
 
-function pintar(d, estado) {
+let dedo = false, ultimo = 0, luego = 0;
+['pointerdown', 'pointerup', 'pointercancel'].forEach(n => addEventListener(n, () => { dedo = n === 'pointerdown'; ultimo = Date.now(); }, true));
+/** ¿Estás tocando la pantalla o eligiendo un día en el calendario? Entonces no se redibuja: se perdería el toque. */
+const ocupado = () => dedo && Date.now() - ultimo < 5000 || Date.now() - ultimo < 450 || (document.activeElement && document.activeElement.type === 'date' && cuerpo.contains(document.activeElement) && Date.now() - ultimo < 60000);
+function pintar(d, estado, ya) {
+  clearTimeout(luego);
+  if (!ya && $('msj') && ocupado()) { luego = setTimeout(() => { if (pantalla === 'inicio') pintar(memo.leer('datos') || d, estado); }, 500); return; }
   // Si estás eligiendo día u hora, no te cambio la pantalla en la mano
   if (!estado && cuerpo.querySelector('[data-tocado]')) return;
+  const mira = () => { const y = cuerpo.querySelector('[data-abierta]'); return y ? y.getBoundingClientRect().top : null; }, antes = mira();
   const h = [caja()];
   if (estado) h.push(el('p', 's', estado));
   (d.novedades || []).forEach(n => h.push(novedad(n)));
@@ -173,6 +195,7 @@ function pintar(d, estado) {
   const rel = memo.leer('reloj') && tarjetaReloj(d); if (rel) izq.prepend(rel);
   pie.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
   cuerpo.replaceChildren(izq, el('div', 'der', tarjetaCuaderno(d), tarjetaEquipo(d)), el('div', 'pie', ...pie));
+  const ahora = mira(); if (antes !== null && ahora !== null && Math.abs(ahora - antes) > 2) window.scrollBy(0, ahora - antes);      // la tarea abierta no se te escapa si cambia de lugar
 }
 // 📓 El cuaderno (Pablo, 25/12/2026). Tocás una anotación y elegís; en la charla salen con el número que podés decir.
 let abierta = '';
@@ -195,11 +218,12 @@ function avisosEquipo(d) {
 }
 const ficha = (txt, si, f) => { const b = boton(txt, si ? 'm' : '', f); b.setAttribute('aria-pressed', si ? 'true' : 'false'); return b; };
 /** Un día para elegir. El iPhone deja en blanco el que está vacío, así que se le escribe encima; y se manda con el botón, porque al abrirse ya pone hoy solo. */
-function eligeDia(v, txt, manda) {
-  const i = el('input'), n = el('span', 'nada', 'Elegí el día'), b = boton(txt, 'm', () => i.value && manda(i.value)), ver = () => { n.hidden = !!i.value; i.classList.toggle('vacio', !i.value); b.disabled = !i.value || i.value === v; };
-  i.type = 'date'; i.value = v || ''; i.setAttribute('aria-label', 'Para qué día'); i.onchange = i.oninput = ver; ver();
+function eligeDia(v, txt, manda, yo) {
+  const i = el('input'), n = el('span', 'nada', 'Elegí el día'), b = boton(txt, 'm', () => { if (!i.value) return; dias.delete(yo); i.blur(); manda(i.value); }), ver = () => { if (yo) { if (i.value && i.value !== v) dias.set(yo, i.value); else dias.delete(yo); } n.hidden = !!i.value; i.classList.toggle('vacio', !i.value); b.disabled = !i.value || i.value === v; };
+  i.type = 'date'; i.value = dias.get(yo) || v || ''; i.setAttribute('aria-label', 'Para qué día'); i.onchange = i.oninput = ver; ver();
   return el('div', 'g det', el('div', 'dia', i, n), b);
 }
+const dias = new Map();                                    // el día que elegiste y todavía no mandaste: no se pierde si la pantalla se actualiza
 const localDia = () => { const h = new Date(); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); };
 function anotacion(x, num, tras, donde) {
   const yo = (donde || '') + x.id;
@@ -210,15 +234,17 @@ function anotacion(x, num, tras, donde) {
     el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
-  const manda = op => hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras), abrir = () => {
+  if (mias.some(m => m.t.includes('|' + x.id) && !m.listo)) e.textContent = 'Guardando…';
+  if (fallos[yo]) { e.textContent = fallos[yo]; e.classList.add('mal'); }
+  const manda = op => { if (tras) return hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras); abierta = /^(?:pri|dia|con)\|/.test(op) ? yo : ''; cambiar(op, yo); }, abrir = () => {
     t.querySelectorAll('.det').forEach(y => y.remove());
-    if (abierto) { abierto = false; abierta = ''; asoma(); return; }
-    abierto = true; abierta = yo;
+    if (abierto) { abierto = false; abierta = ''; dias.delete(yo); delete t.dataset.abierta; asoma(); return; }
+    abierto = true; abierta = yo; if (!tras) t.dataset.abierta = '1';
     const f = [];
     if (x.d) f.push(el('div', 's l det', x.d));
     if (x.k === 'ag') f.push(...deAgenda(x, t, e, tras));
     else f.push(el('div', 'g det', ...(sug ? [boton('✔ Implementar', 'm', () => manda('si|' + x.id)), boton('✖ No me sirve', '', () => manda('no|' + x.id))] : [boton('✔ Ya la hice', 'm', () => manda('hecho|' + x.id)), boton('🗑️ Borrar', '', () => manda('borrar|' + x.id))])),
-      el('div', 's l det', 'Para qué día'), eligeDia(x.f, '📅 Agendar', v => manda('dia|' + x.id + '|' + v)));
+      el('div', 's l det', 'Para qué día'), eligeDia(x.f, '📅 Agendar', v => manda('dia|' + x.id + '|' + v), yo));
     if (!x.fijo) {
       f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...[1, 2, 3].map(k => ficha(Isa.PUNTO[k] + ' ' + k, x.p === k, () => manda('pri|' + x.id + '|' + k))), ficha(Isa.PUNTO[0] + ' Sin prioridad', !x.p, () => manda('pri|' + x.id + '|'))));
       if (!sug) f.push(el('div', 's l det', 'Quién la hace (puede ser más de uno)'), ...eligeQuien(x, manda));
@@ -257,23 +283,26 @@ function deAgenda(x, t, e, tras) {
   if (!a.id) return f.concat(el('div', 's l det', 'Lo pusiste vos en el calendario: se cambia ahí.'));
   const mueve = (...m) => hacerNota(t, e, ['mover', a.id, ...m], tras), h = new Date(a.ms), hoy = Isa.diaDe({ ms: Date.now() });
   f.push(el('div', 'g det', boton('✔ Hecho', 'm', () => mueve('hecho')), boton('⏩ Mañana', '', () => mueve('manana'))), el('div', 's l det', 'Pasarlo a otro día, a la misma hora'),
-    eligeDia(Isa.diaDe(x), '📅 Pasar', v => { const y = v.split('-').map(Number), ms = new Date(y[0], y[1] - 1, y[2], h.getHours(), h.getMinutes()).getTime(); if (v < hoy || ms <= Date.now()) { e.textContent = '⚠️ Ese horario ya pasó.'; return; } mueve('a', ms); }));
+    eligeDia(Isa.diaDe(x), '📅 Pasar', v => { const y = v.split('-').map(Number), ms = new Date(y[0], y[1] - 1, y[2], h.getHours(), h.getMinutes()).getTime(); if (v < hoy || ms <= Date.now()) { e.textContent = '⚠️ Ese horario ya pasó.'; return; } mueve('a', ms); }, x.id));
   return f;
 }
 async function hacerNota(t, e, pedido, tras) {
   const bs = [...t.querySelectorAll('button,input,select')].filter(b => !b.disabled); bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…'; abierta = '';
-  try { await llamar(...pedido); if (tras) { t.classList.add('ya'); t.querySelectorAll('.det').forEach(y => y.remove()); e.textContent = '✅ Listo'; } await inicio(); }
+  try {
+    await llamar(...pedido);
+    if (pedido[0] === 'mover') { const d = memo.leer('datos') || {}, a = (d.agenda || []).find(y => y.id === pedido[1]); if (a) { if (pedido[2] === 'hecho') d.agenda = d.agenda.filter(y => y !== a); else { a.ms = pedido[2] === 'a' ? pedido[3] : a.ms + 86400000; a.atrasado = false; } memo.poner('datos', d); } }      // que no vuelva a mostrar el día viejo
+    if (tras) { t.classList.add('ya'); t.querySelectorAll('.det').forEach(y => y.remove()); e.textContent = '✅ Listo'; } await inicio(); }
   catch (x) { e.textContent = '⚠️ No se hizo: ' + x.message; bs.forEach(b => { b.disabled = false; }); }
 }
 let verPropuestas = false;
 /** Todo lo tuyo en una sola lista, por prioridad (Pablo, 26/12/2026). */
 function tarjetaCuaderno(d) {
-  const todas = Isa.abiertas(d), l = todas.filter(x => !Isa.repartida(x, new Date()) || (x.a && faltaLlave(x.a))), van = todas.length - l.length, sueltas = l.filter(x => x.k === 'sug' && !x.p), v = l.filter(x => !sueltas.includes(x)), pl = Isa.plazosDe(d), llave = l.filter(x => x.a && faltaLlave(x.a)).length, viejas = l.filter(x => x.a && x.a.atrasado).length, sin = Isa.sinDia(d, new Date()).length;
+  const todas = Isa.abiertas(d), l = todas.filter(x => abierta === x.id || !Isa.repartida(x, new Date()) || (x.a && faltaLlave(x.a))), van = todas.length - l.length, sueltas = l.filter(x => x.k === 'sug' && !x.p), v = l.filter(x => !sueltas.includes(x)), pl = Isa.plazosDe(d), llave = l.filter(x => x.a && faltaLlave(x.a)).length, viejas = l.filter(x => x.a && x.a.atrasado).length, sin = Isa.sinDia(d, new Date()).length;
   const caja = el('div', 'c'), t = el('details', 'pliega', el('summary', '', el('b', '', '📓 El cuaderno'), el('span', 's', v.length + ' para mirar'),
     llave || viejas || sin ? el('div', 's mal', '⚠️ ' + [llave ? llave + ' con llave pendiente' : '', viejas ? viejas + (viejas === 1 ? ' atrasada' : ' atrasadas') : '', sin ? sin + ' sin agendar' : ''].filter(Boolean).join(' · ')) : null), l.length ? null : el('div', 's', van ? 'Está todo repartido.' : 'Sin nada anotado. Decime «tomá nota» y lo que sea.'));
   if (v.length && !v.some(x => x.p)) t.append(el('div', 's l', 'Tocá cada una para ponerle prioridad: 🔴 1, hasta ' + pl[1] + ' días; 🟡 2, hasta ' + pl[2] + '; 🟢 3, hasta ' + pl[3] + '; ⚪ sin prioridad, sin plazo.'), el('div', 's l', 'Cuando tiene día y alguien a cargo, sale de acá.'));
   [1, 2, 3, 0].forEach(k => { const g = v.filter(x => (x.p || 0) === k); if (g.length) t.append(...([el('div', 'gr', k ? Isa.PUNTO[k] + ' Prioridad ' + k + ' · hasta ' + pl[k] + ' días' : Isa.PUNTO[0] + ' Sin prioridad')]), ...g.map(x => anotacion(x))); });
-  if (sueltas.length) { t.append(boton(verPropuestas ? 'Ocultar lo que proponen' : '💡 Ver lo que proponen (' + sueltas.length + ')', '', () => { verPropuestas = !verPropuestas; pintar(memo.leer('datos') || d); })); if (verPropuestas) t.append(...sueltas.map(x => anotacion(x))); }
+  if (sueltas.length) { t.append(boton(verPropuestas ? 'Ocultar lo que proponen' : '💡 Ver lo que proponen (' + sueltas.length + ')', '', () => { verPropuestas = !verPropuestas; pintar(memo.leer('datos') || d, '', true); })); if (verPropuestas) t.append(...sueltas.map(x => anotacion(x))); }
   if (van) t.append(el('div', 's l', '👥 ' + (van === 1 ? 'Otra ya está repartida' : 'Otras ' + van + ' ya están repartidas') + ', con su día y quién las hace: están en El equipo, en la ficha de cada uno.'));
   t.open = !memo.leer('cuadernoCerrado'); t.ontoggle = () => memo.poner('cuadernoCerrado', !t.open); caja.append(t);      // queda como lo dejaste, en este dispositivo
   return caja;

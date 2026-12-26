@@ -316,7 +316,7 @@ const Isa = (() => {
   const avatarDe = n => /\bvigia\b/.test(n) ? 'vigia' : /\bjefe\b/.test(n) ? 'jefe' : /\b(?:diablo|abogad[oa])\b/.test(n) ? 'diablo' : '';
   const deIso = f => { const p = f.split('-').map(Number); return { a: p[0], m: p[1] - 1, d: p[2] }; }, aIso = f => f.a + '-' + String(f.m + 1).padStart(2, '0') + '-' + String(f.d).padStart(2, '0');
   // Prioridades (Pablo, 26/12/2026): 1 🔴, 2 🟡, 3 🟢. El plazo corre desde que se creó; los días los manda la PC (cuaderno.py → PLAZOS)
-  const PUNTO = { 1: '🔴', 2: '🟡', 3: '🟢' }, plazosDe = datos => datos.plazos || { 1: 10, 2: 20, 3: 30 };
+  const PUNTO = { 0: '⚪', 1: '🔴', 2: '🟡', 3: '🟢' }, plazosDe = datos => datos.plazos || { 1: 10, 2: 20, 3: 30 };
   const localIso = d => aIso({ a: d.getFullYear(), m: d.getMonth(), d: d.getDate() }), masDias = (f, n) => { const x = deIso(f); return new Date(Date.UTC(x.a, x.m, x.d + n)).toISOString().slice(0, 10); };
   /** Para qué día está, tenga hora (agendado) o solo el día. */
   const diaDe = x => x.f || (x.ms ? localIso(new Date(x.ms)) : '');
@@ -370,9 +370,9 @@ const Isa = (() => {
   const sinDia = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.p && !diaDe(x) && (!x.con || x.r) && (x.p === 1 || (x.tp && dias(deIso(x.tp), partes(ahora)) <= 5)));
   const preguntaDia = (l, ahora) => 'Pablo, «' + nombreDe(l[0]) + '» tiene prioridad ' + l[0].p + ' y todavía no está agendado' + (l[0].tp ? dias(deIso(l[0].tp), partes(ahora)) < 0 ? '. El plazo venció el ' + ddmm(l[0].tp) : '. Hay plazo hasta el ' + ddmm(l[0].tp) : '') + '.' + (l.length > 1 ? ' Y tenés ' + (l.length - 1) + ' más así.' : '') + ' ¿Cuándo lo vas a hacer?';
   const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
-  /** Lo que ya no hace falta mirar en el cuaderno: tiene quién lo hace, prioridad y día (Pablo, 26/12/2026). Queda en la ficha de cada uno.
-      Vuelve a aparecer si está atrasado, si no llega con el plazo o si el avatar ya contestó. Lo que hago sola no necesita prioridad. */
-  const repartida = (x, ahora) => { const d = diaDe(x), p = plazo(x, ahora); return x.k !== 'sug' && !!d && !x.r && !(p && p.mal) && dias(deIso(d), partes(ahora)) >= 0 && !(x.a && x.a.atrasado) && (!!x.sola || (!!(x.con || x.yo) && !!x.p)); };
+  /** Lo que ya no hace falta mirar en el cuaderno: tiene quién lo hace y día (Pablo, 26/12/2026: «sin prioridad» también es una prioridad). Queda en la ficha de cada uno.
+      Vuelve a aparecer si está atrasado, si no llega con el plazo o si el avatar ya contestó. */
+  const repartida = (x, ahora) => { const d = diaDe(x), p = plazo(x, ahora); return x.k !== 'sug' && !!d && !x.r && !(p && p.mal) && dias(deIso(d), partes(ahora)) >= 0 && !(x.a && x.a.atrasado) && !!(x.sola || x.con || x.yo); };
   const porRepartir = (datos, ahora) => abiertas(datos).filter(x => !repartida(x, ahora));
   /** Los números de la última lista que te mostró; si no te mostró ninguna, el orden de siempre. */
   const numeradas = (datos, estado) => { const l = cuaderno(datos), v = estado && estado.lista; return v ? v.map(id => l.find(x => x.id === id) || null) : abiertas(datos); };

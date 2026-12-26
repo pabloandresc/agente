@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.16.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.17.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -166,7 +166,8 @@ function pintar(d, estado) {
   if (estado) h.push(el('p', 's', estado));
   (d.novedades || []).forEach(n => h.push(novedad(n)));
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
-  h.push(...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
+  const av = avisosEquipo(d);
+  h.push(...av, ...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : av.length ? [] : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
   const izq = el('div', 'izq', ...h), pie = [];      // en el iPad y la compu van en columnas (index.html)
   pie.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
   const rel = memo.leer('reloj') && tarjetaReloj(d); if (rel) izq.prepend(rel);
@@ -175,6 +176,23 @@ function pintar(d, estado) {
 }
 // 📓 El cuaderno (Pablo, 25/12/2026). Tocás una anotación y elegís; en la charla salen con el número que podés decir.
 let abierta = '';
+/** ⏰ Lo que avisan los contadores: hay que empezar algo, o sale un mail y falta un archivo (Pablo, 26/12/2026). Lo arma la PC por adelantado: avisos_equipo.py. */
+function avisosEquipo(d) {
+  const hoy = localDia(), hechas = new Set(Isa.cuaderno(d).filter(x => x.h).map(x => x.id)), l = ((d.equipo || {}).avisos || []).filter(x => x.v <= hoy && (x.k === 'empezar' ? !hechas.has(x.id) : x.f >= hoy));
+  const man = new Date(); man.setDate(man.getDate() + 1); const manana = Isa.diaDe({ ms: man.getTime() }), cuando = f => f === hoy ? 'hoy' : f === manana ? 'mañana' : 'el ' + cuandoDia(f).replace(/[.,]/g, ''), may = t => t[0].toUpperCase() + t.slice(1);
+  const viejo = (d.generado || '').slice(0, 10) < hoy ? el('div', 's', 'Según lo último que mandó la PC, el ' + Isa.ddmm(d.generado || hoy) + '.') : null;
+  return ['sueldos', 'impuestos', 'tiempo'].map(q => {
+    const suyos = l.filter(x => x.q === q); if (!suyos.length) return null;
+    const c = el('div', ''), t = el('div', 'c nov de', laCara(q), c), dias = [...new Set(suyos.map(x => x.f))];
+    if (q === 'tiempo') suyos.forEach(x => c.append(el('div', 'av', el('b', '', may(cuando(x.f)) + ' a las ' + parseInt(x.h, 10) + ' se arma el mail de ' + Isa.limpiar(x.c)), el('div', 's', x.t + '. ' + (x.n === 1 ? 'Falta: ' : 'Faltan ' + x.n + ': ') + x.l.join(', ') + (x.n > x.l.length ? ' y ' + (x.n - x.l.length) + ' más' : '') + '.'))));
+    else {
+      dias.forEach(f => { const s = suyos.filter(x => x.f === f), que = q === 'sueldos' ? 'los sueldos' : 'los impuestos'; c.append(el('div', 'av', el('b', '', f < hoy ? may(que) + ' eran para ' + cuando(f) + ' y no veo que hayas empezado' : may(cuando(f)) + ' hay que empezar con ' + que), el('div', 's', s.map(x => Isa.limpiar(x.c) + (q === 'impuestos' ? ' (' + x.t + ')' : '')).join(', ') + '.'))); });
+      if (suyos.some(x => x.vg)) { const y = Isa.hace(d).find(z => z.u === '/#vigia'); c.append(el('div', 's mal', '⚠️ El Vigía todavía no corrió para esta liquidación.')); if (y && d.app) c.append(enlace('📰 Abrir el Vigía', d.app + y.u)); }
+    }
+    if (viejo) c.append(viejo.cloneNode(true));
+    return t;
+  }).filter(Boolean);
+}
 const ficha = (txt, si, f) => { const b = boton(txt, si ? 'm' : '', f); b.setAttribute('aria-pressed', si ? 'true' : 'false'); return b; };
 /** Un día para elegir. El iPhone deja en blanco el que está vacío, así que se le escribe encima; y se manda con el botón, porque al abrirse ya pone hoy solo. */
 function eligeDia(v, txt, manda) {

@@ -338,7 +338,7 @@ const Isa = (() => {
     ag.forEach(a => { if (!a.id || !l.some(x => x.id === a.id)) l.push({ id: a.id || 'cal' + a.ms, k: 'ag', t: a.titulo, ms: a.ms, a, sola: esSolo(a.titulo) || esVep(a.titulo) ? 1 : 0, fijo: !a.id }); });
     (datos.cola || []).forEach(c => {
       if (l.some(x => x.id === c.id)) return;
-      if (/^PRESUPUESTO\|/.test(c.t)) return;
+      if (/^(?:PRESUPUESTO|ERRORES)\|/.test(c.t)) return;
       if (!/^CUADERNO\|/.test(c.t)) { l.push({ id: c.id, k: 'nota', t: c.t, cr: hoyIso }); return; }
       const t = c.t.slice(9);
       if (/^notap?\|/.test(t)) { const p = t.split('|'), pri = p[0] === 'notap' ? +p.splice(1, 1)[0] : 0; l.push({ id: c.id, k: 'nota', p: pri, pd: hoyIso, cr: hoyIso, con: p[1], f: p[2], c: p[3], t: p.slice(4).join('|') }); return; }
@@ -370,6 +370,10 @@ const Isa = (() => {
   const sinDia = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.p && !diaDe(x) && (!x.con || x.r) && (x.p === 1 || (x.tp && dias(deIso(x.tp), partes(ahora)) <= 5)));
   const preguntaDia = (l, ahora) => 'Pablo, «' + nombreDe(l[0]) + '» tiene prioridad ' + l[0].p + ' y todavía no está agendado' + (l[0].tp ? dias(deIso(l[0].tp), partes(ahora)) < 0 ? '. El plazo venció el ' + ddmm(l[0].tp) : '. Hay plazo hasta el ' + ddmm(l[0].tp) : '') + '.' + (l.length > 1 ? ' Y tenés ' + (l.length - 1) + ' más así.' : '') + ' ¿Cuándo lo vas a hacer?';
   const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
+  /** Lo que ya no hace falta mirar en el cuaderno: tiene quién lo hace, prioridad y día (Pablo, 26/12/2026). Queda en la ficha de cada uno.
+      Vuelve a aparecer si está atrasado, si no llega con el plazo o si el avatar ya contestó. Lo que hago sola no necesita prioridad. */
+  const repartida = (x, ahora) => { const d = diaDe(x), p = plazo(x, ahora); return x.k !== 'sug' && !!d && !x.r && !(p && p.mal) && dias(deIso(d), partes(ahora)) >= 0 && !(x.a && x.a.atrasado) && (!!x.sola || (!!(x.con || x.yo) && !!x.p)); };
+  const porRepartir = (datos, ahora) => abiertas(datos).filter(x => !repartida(x, ahora));
   /** Los números de la última lista que te mostró; si no te mostró ninguna, el orden de siempre. */
   const numeradas = (datos, estado) => { const l = cuaderno(datos), v = estado && estado.lista; return v ? v.map(id => l.find(x => x.id === id) || null) : abiertas(datos); };
   /** Lo que hay que preguntarte hoy: con fecha cumplida. Lo que es para ver con otro espera a que ese otro conteste. */
@@ -457,6 +461,13 @@ const Isa = (() => {
     l = l || abiertas(datos);
     return l.length ? di(titulo || 'En el cuaderno tenemos ' + (l.length === 1 ? 'una cosa' : l.length + ' cosas') + '. Decime, por ejemplo: la 1 ya la hice, o la 2 pasala para el lunes.', { tipo: 'mas' }, { lista: l.map(x => x.id), voz: 'Te lo dejo en pantalla.', ...mas }) : di((titulo ? titulo + ' ' : '') + 'No tengo nada anotado para vos.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
   }
+  /** El cuaderno como en la pantalla: lo que falta repartir. Si nombrás a alguien, a un cliente o decís «todo», va todo. */
+  function verCuaderno(datos, di, l, todo, ahora) {
+    if (todo) return mostrar(datos, di, l);
+    const f = porRepartir(datos, ahora), van = l.length - f.length, mas = van > 0 ? ' Hay ' + van + ' más con su día y quién las hace: decime «mostrame todo el cuaderno» si las querés ver.' : '';
+    if (!f.length && van > 0) return di('No te queda nada para mirar en el cuaderno.' + mas, { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
+    return mostrar(datos, di, f, van > 0 ? 'En el cuaderno tenés ' + (f.length === 1 ? 'una cosa' : f.length + ' cosas') + ' para mirar.' + mas : '');
+  }
   function informe(datos, quien, di) {
     const i = (datos.informes || {})[quien];
     if (quien === 'diablo') return di('El Abogado del diablo no hace un informe general: te contesta cuando controla la carpeta de cada cliente. Está en la app de la PC.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
@@ -502,7 +513,7 @@ const Isa = (() => {
       if (c.length) return cambiar(c, datos, ahora, di);
       if (s.length) return s.every(p => p.q.que === 'nada') ? di('Dale, mañana te pregunto de nuevo.', { tipo: 'mas' }, { voz: 'Listo, lo dejo como estaba.' }) : mostrar(datos, di, null, 'No tengo ese número. Mirá la lista.');
     }
-    if (R_CUA.test(n) && !R.anotar.test(n) && !R.agendar.test(n)) { const c = clienteDicho(n, datos), a = avatarDe(n), l = abiertas(datos).filter(x => (!c || norm(x.c || '') === norm(c)) && (!a || x.con === a || x.de === a)); return mostrar(datos, di, l); }
+    if (R_CUA.test(n) && !R.anotar.test(n) && !R.agendar.test(n)) { const c = clienteDicho(n, datos), a = avatarDe(n), l = abiertas(datos).filter(x => (!c || norm(x.c || '') === norm(c)) && (!a || x.con === a || x.de === a)); return verCuaderno(datos, di, l, c || a || /\b(?:tod[oa]s?|complet[oa]|repartid[oa]s?)\b/.test(n), ahora); }
     // «ya cargué el valor fijo de la ART»: si está en el cuaderno y no en la agenda, se tacha
     if (/^\s*ya\s+(?:(?:lo|la|los|las|me|le)\s+)?(?!hacé|emití)(?:\p{L}+[éí]|hice|puse|traje|está[n]?)(?!\p{L})/iu.test(orig) && !buscar(n.replace(/^\s*ya\s+\S+/, ''), datos).length) {
       const l = buscar(n.replace(/^\s*ya\s+/, ''), { agenda: abiertas(datos).filter(x => x.k !== 'sug').map(paraBuscar) }).map(a => a.x);
@@ -567,7 +578,7 @@ const Isa = (() => {
     if (!datos.gasto) return null;
     const g = { ...datos.gasto, quien: datos.gasto.quien.map(x => ({ ...x })) }, a = new Date(ahora.getTime() - 3 * 36e5).toISOString().slice(0, 7), de = q => g.quien.find(x => x.q === q) || {};
     if (g.mes !== a) { g.mes = a; g.van = 0; g.quien.forEach(x => { x.usd = 0; }); }      // cambió el mes y la PC duerme
-    (datos.cola || []).filter(c => /^PRESUPUESTO\|/.test(c.t)).forEach(c => { const [, op, x, y] = c.t.split('|'); if (op === 'mes') g.tope = +x; else if (op === 'tope') de(x).tope = +y || 0; else if (op === 'permiso') { de(x).si = 1; de(x).pide = 0; } else if (op === 'quitar') de(x).si = 0; });
+    (datos.cola || []).filter(c => /^PRESUPUESTO\|/.test(c.t)).forEach(c => { const [, op, x, y] = c.t.split('|'); if (op === 'mes') g.tope = +x; else if (op === 'tope') de(x).tope = +y || 0; else if (op === 'permiso') { de(x).si = 1; de(x).pide = 0; } else if (op === 'quitar') de(x).si = 0; else if (op === 'fijo') g.fijo = +x; });
     return g;
   }
   const vaElMes = g => g.tope ? (g.van < 0.005 ? 'Este mes todavía no gastamos nada de los ' : 'Este mes van ' + (g.van >= 1.005 && g.tope >= 1.005 ? usd(g.van).replace(' dólares', '') : usd(g.van)) + ' de ') + usd(g.tope) : 'Este mes van ' + usd(g.van) + ', sin límite puesto';
@@ -604,7 +615,7 @@ const Isa = (() => {
     }
     if (p.con) return di(mayus(AVATAR[p.con]) + ' lleva ' + (x.usd ? usd(x.usd) : 'cero') + ' este mes' + (x.tope ? ', de ' + usd(x.tope) + ' que tiene de límite' + (x.tope > (x.usd || 0) ? ': le quedan ' + usd(x.tope - (x.usd || 0)) : ', así que no le queda nada') : '') + '. ' + (x.si ? 'Tiene un extra habilitado. ' : '') + (x.ult ? 'La última vez costó ' + usd(x.ult) + '.' : 'Todavía no corrió nunca, o no sé cuánto cuesta.'), mas, { voz: 'Te lo dejo en pantalla.' });
     const l = g.quien.filter(y => y.usd).sort((a, b) => b.usd - a.usd).map(y => y.n + ', ' + usd(y.usd) + (y.tope ? ' de ' + usd(y.tope) : '')), queda = g.tope - g.van;
-    return di(vaElMes(g) + (g.tope ? queda > 0 ? ': quedan ' + usd(queda) + '. ' : ': ya nos pasamos, así que hasta el 1° no corre nada sin tu permiso. ' : '. ') + (l.length ? 'En qué se fue: ' + l.join('; ') + '. ' : '') + (g.saldo !== null && g.saldo !== undefined ? 'De lo que cargaste en la cuenta quedan ' + usd(g.saldo) + '.' : ''), mas, { voz: 'Te lo dejo en pantalla.' });
+    return di(vaElMes(g) + (g.tope ? queda > 0 ? ': quedan ' + usd(queda) + '. ' : ': ya nos pasamos, así que hasta el 1° no corre nada sin tu permiso. ' : '. ') + (l.length ? 'En qué se fue: ' + l.join('; ') + '. ' : '') + (g.saldo !== null && g.saldo !== undefined ? 'De lo que cargaste en la cuenta quedan ' + usd(g.saldo) + '. ' : '') + (g.fijo ? 'Aparte va tu suscripción de Claude: ' + usd(g.fijo) + ' por mes.' : ''), mas, { voz: 'Te lo dejo en pantalla.' });
   }
 
   const OTRAS = 'Decímelo con otras palabras, o escribímelo abajo.';
@@ -914,7 +925,7 @@ const Isa = (() => {
         case 'mover': return preparar({ que: 'mover', item, ...t });
         case 'marcar_hecho': return preparar({ que: 'hecho', item });
         case 'anotar_pendiente': return libre ? anotarEn({ t: mayus(o.titulo), p: o.pri || priDe(n), ahora, con: o.con, fecha: t.fecha, cliente: (datos.nombres || []).find(y => norm(y) === norm(o.cliente || '')) }, datos, di) : null;
-        case 'ver_cuaderno': { const c = norm(o.cliente || ''), l = abiertas(datos).filter(x => (!c || norm(x.c || '') === c) && (!o.con || x.con === o.con || x.de === o.con)); return mostrar(datos, di, l); }
+        case 'ver_cuaderno': { const c = norm(o.cliente || ''), l = abiertas(datos).filter(x => (!c || norm(x.c || '') === c) && (!o.con || x.con === o.con || x.de === o.con)); return verCuaderno(datos, di, l, c || o.con || /\b(?:tod[oa]s?|complet[oa]|repartid[oa]s?)\b/.test(norm(orig)), ahora); }
         case 'ver_gasto': return delGasto({ que: 'ver', con: o.con }, datos, ahora, di);
         case 'autorizar_gasto': return delGasto({ que: 'permiso', con: o.con }, datos, ahora, di);
         case 'poner_presupuesto': { const pg = pideGasto(n), m = montoDicho(n); if (pg && pg.que !== 'ver') return delGasto(pg, datos, ahora, di); return m ? delGasto({ que: o.con ? 'tope' : 'mes', con: o.con, monto: m }, datos, ahora, di) : di('¿Cuánto le pongo? Decime, por ejemplo: el equipo puede gastar 3 dólares por mes.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' }); }
@@ -1128,6 +1139,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conCliente(datos, p.titulo), ms] }, p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + '.' + ojo + ' ¿Sí?');
     }
   }
-  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, numeradas, renglon, AVATAR, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

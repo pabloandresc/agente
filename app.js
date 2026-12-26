@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.13.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.13.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -173,9 +173,9 @@ function eligeDia(v, txt, manda) {
 function anotacion(x, num, tras, donde) {
   const yo = (donde || '') + x.id;
   const p = Isa.plazo(x, new Date()), d = Isa.diaDe(x), sug = x.k === 'sug', t = el('div', 'an' + (x.p ? ' p' + x.p : ''));
-  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : x.yo ? '🙋 lo ves vos solo' : x.sola ? 'lo hago yo' : '';
+  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : x.yo ? 'lo ves vos solo' : x.sola ? 'lo hago yo' : '';
   const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? '📅 Agendada para el ' + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
-  const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, x.con || sug ? (i => { i.src = 'caras/' + (x.con || x.de) + '.svg'; i.alt = ''; return i; })(el('img', 'cara')) : null,
+  const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, x.con || sug || x.yo ? (i => { i.src = 'caras/' + (x.con || (sug ? x.de : 'pablo')) + '.svg'; i.alt = ''; return i; })(el('img', 'cara')) : null,
     el('div', '', (x.p ? Isa.PUNTO[x.p] + ' ' : '') + x.t, el('div', 's', [x.c, quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
@@ -191,7 +191,7 @@ function anotacion(x, num, tras, donde) {
     if (!x.fijo) {
       f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...[1, 2, 3].map(k => ficha(Isa.PUNTO[k] + ' ' + k, x.p === k, () => manda('pri|' + x.id + '|' + k))), ficha('Sin', !x.p, () => manda('pri|' + x.id + '|'))));
       if (!sug) f.push(el('div', 's l det', 'Quién lo ve'), el('div', 'g caras det', ...[['yo', 'Yo solo'], ['', 'Daniela y yo'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía']].map(([k, n]) => {
-        const si = k === 'yo' ? !!x.yo : !x.yo && (x.con || '') === k, b = ficha('', si, () => manda('con|' + x.id + '|' + k)), i = k === 'yo' ? el('span', 'emo', '🙋') : el('img', 'cara'); if (k !== 'yo') { i.src = 'caras/' + (k || 'daniela') + '.svg'; i.alt = ''; }
+        const si = k === 'yo' ? !!x.yo : !x.yo && (x.con || '') === k, b = ficha('', si, () => manda('con|' + x.id + '|' + k)), i = el('img', 'cara'); i.src = 'caras/' + (k === 'yo' ? 'pablo' : k || 'daniela') + '.svg'; i.alt = '';
         b.append(i, el('span', 's', n)); return b;
       })));
     }

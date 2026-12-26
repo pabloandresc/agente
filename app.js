@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.15.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.16.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -186,10 +186,10 @@ const localDia = () => { const h = new Date(); return h.getFullYear() + '-' + St
 function anotacion(x, num, tras, donde) {
   const yo = (donde || '') + x.id;
   const p = Isa.plazo(x, new Date()), d = Isa.diaDe(x), sug = x.k === 'sug', t = el('div', 'an' + (x.p ? ' p' + x.p : ''));
-  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : x.yo ? 'lo ves vos solo' : x.sola ? 'lo hago yo' : '';
+  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? 'A cargo: ' + Isa.nombrar(x.con) + (x.r ? ' · ya contestó ' + Isa.nombrar(Isa.contestaron(x).join(',')) : '') : x.sola ? 'lo hago yo' : 'sin asignar', caras = sug ? [x.de] : Isa.quienes(x);
   const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? '📅 Agendada para el ' + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
-  const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, x.con || sug || x.yo ? (i => { i.src = 'caras/' + (x.con || (sug ? x.de : 'pablo')) + '.svg'; i.alt = ''; return i; })(el('img', 'cara')) : null,
-    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
+  const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, caras.length ? el('div', 'fila-caras' + (caras.length > 1 ? ' varias' : ''), ...caras.map(k => laCara(k))) : null,
+    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
   const manda = op => hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras), abrir = () => {
@@ -202,11 +202,8 @@ function anotacion(x, num, tras, donde) {
     else f.push(el('div', 'g det', ...(sug ? [boton('✔ Implementar', 'm', () => manda('si|' + x.id)), boton('✖ No me sirve', '', () => manda('no|' + x.id))] : [boton('✔ Ya la hice', 'm', () => manda('hecho|' + x.id)), boton('🗑️ Borrar', '', () => manda('borrar|' + x.id))])),
       el('div', 's l det', 'Para qué día'), eligeDia(x.f, '📅 Agendar', v => manda('dia|' + x.id + '|' + v)));
     if (!x.fijo) {
-      f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...[1, 2, 3].map(k => ficha(Isa.PUNTO[k] + ' ' + k, x.p === k, () => manda('pri|' + x.id + '|' + k))), ficha(Isa.PUNTO[0] + ' Sin', !x.p, () => manda('pri|' + x.id + '|'))));
-      if (!sug) f.push(el('div', 's l det', 'Quién lo ve'), el('div', 'g caras det', ...[['yo', 'Yo solo'], ['', 'Daniela y yo'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía']].map(([k, n]) => {
-        const si = k === 'yo' ? !!x.yo : !x.yo && (x.con || '') === k, b = ficha('', si, () => manda('con|' + x.id + '|' + k)), i = el('img', 'cara'); i.src = 'caras/' + (k === 'yo' ? 'pablo' : k || 'daniela') + '.svg'; i.alt = '';
-        b.append(i, el('span', 's', n)); return b;
-      })));
+      f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...[1, 2, 3].map(k => ficha(Isa.PUNTO[k] + ' ' + k, x.p === k, () => manda('pri|' + x.id + '|' + k))), ficha(Isa.PUNTO[0] + ' Sin prioridad', !x.p, () => manda('pri|' + x.id + '|'))));
+      if (!sug) f.push(el('div', 's l det', 'Quién la hace (puede ser más de uno)'), ...eligeQuien(x, manda));
     }
     f.forEach(y => t.insertBefore(y, e));
   };
@@ -214,6 +211,22 @@ function anotacion(x, num, tras, donde) {
   t.append(cab, e);
   if (!num && abierta === yo) abrir(); else asoma();
   return t;
+}
+const laCara = k => { const i = el('img', 'cara'); i.src = 'caras/' + (k === 'yo' ? 'pablo' : k) + '.svg'; i.alt = ''; return i; };
+/** Quién la hace: marcás uno o varios y guardás. Lo que marcaste no se pierde si la pantalla se actualiza en el medio. */
+let eligiendo = null;
+function eligeQuien(x, manda) {
+  const antes = Isa.quienes(x).sort().join(), v = eligiendo && eligiendo.id === x.id ? eligiendo.v : new Set(Isa.quienes(x)), c = el('div', 'g caras det'), g = boton('Guardar', 'm', () => { eligiendo = null; manda('con|' + x.id + '|' + Isa.enLista([...v].join(',')).join(',')); }), caja = el('div', 'g det', g);
+  caja.hidden = [...v].sort().join() === antes;
+  c.append(...[['yo', 'Yo'], ['daniela', 'Daniela'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía'], ['sueldos', 'Cont. sueldos'], ['impuestos', 'Cont. impuestos'], ['tiempo', 'Cont. tiempo'], ['claude', 'Claude']].map(([k, n]) => {
+    const b = ficha('', v.has(k), () => {
+      if (!v.delete(k)) v.add(k);
+      const si = v.has(k), otro = [...v].sort().join() !== antes; b.classList.toggle('m', si); b.setAttribute('aria-pressed', String(si)); caja.hidden = !otro;
+      eligiendo = otro ? { id: x.id, v } : null;
+    });
+    b.append(laCara(k), el('span', 's', n)); return b;
+  }));
+  return [c, caja];
 }
 const cuandoDia = f => new Date(f + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('-', '/');
 /** Algo agendado: la llave, hacerlo ahora, hecho y pasarlo de día. El calendario se toca con «mover», que no espera a la PC. */
@@ -240,18 +253,28 @@ function tarjetaCuaderno(d) {
   const todas = Isa.abiertas(d), l = todas.filter(x => !Isa.repartida(x, new Date()) || (x.a && faltaLlave(x.a))), van = todas.length - l.length, sueltas = l.filter(x => x.k === 'sug' && !x.p), v = l.filter(x => !sueltas.includes(x)), pl = Isa.plazosDe(d), llave = l.filter(x => x.a && faltaLlave(x.a)).length, viejas = l.filter(x => x.a && x.a.atrasado).length, sin = Isa.sinDia(d, new Date()).length;
   const caja = el('div', 'c'), t = el('details', 'pliega', el('summary', '', el('b', '', '📓 El cuaderno'), el('span', 's', v.length + ' para mirar'),
     llave || viejas || sin ? el('div', 's mal', '⚠️ ' + [llave ? llave + ' con llave pendiente' : '', viejas ? viejas + (viejas === 1 ? ' atrasada' : ' atrasadas') : '', sin ? sin + ' sin agendar' : ''].filter(Boolean).join(' · ')) : null), l.length ? null : el('div', 's', van ? 'Está todo repartido.' : 'Sin nada anotado. Decime «tomá nota» y lo que sea.'));
-  if (v.length && !v.some(x => x.p)) t.append(el('div', 's l', 'Tocá cada una para ponerle prioridad: 🔴 1, hasta ' + pl[1] + ' días; 🟡 2, hasta ' + pl[2] + '; 🟢 3, hasta ' + pl[3] + '.'));
-  [1, 2, 3, 0].forEach(k => { const g = v.filter(x => (x.p || 0) === k); if (g.length) t.append(...(k || v.some(x => x.p) ? [el('div', 'gr', k ? Isa.PUNTO[k] + ' Prioridad ' + k + ' · hasta ' + pl[k] + ' días' : Isa.PUNTO[0] + ' Sin prioridad')] : []), ...g.map(x => anotacion(x))); });
+  if (v.length && !v.some(x => x.p)) t.append(el('div', 's l', 'Tocá cada una para ponerle prioridad: 🔴 1, hasta ' + pl[1] + ' días; 🟡 2, hasta ' + pl[2] + '; 🟢 3, hasta ' + pl[3] + '; ⚪ sin prioridad, sin plazo.'), el('div', 's l', 'Cuando tiene día y alguien a cargo, sale de acá.'));
+  [1, 2, 3, 0].forEach(k => { const g = v.filter(x => (x.p || 0) === k); if (g.length) t.append(...([el('div', 'gr', k ? Isa.PUNTO[k] + ' Prioridad ' + k + ' · hasta ' + pl[k] + ' días' : Isa.PUNTO[0] + ' Sin prioridad')]), ...g.map(x => anotacion(x))); });
   if (sueltas.length) { t.append(boton(verPropuestas ? 'Ocultar lo que proponen' : '💡 Ver lo que proponen (' + sueltas.length + ')', '', () => { verPropuestas = !verPropuestas; pintar(memo.leer('datos') || d); })); if (verPropuestas) t.append(...sueltas.map(x => anotacion(x))); }
-  if (van) t.append(el('div', 's l', '👥 ' + (van === 1 ? 'Otra ya está repartida' : 'Otras ' + van + ' ya están repartidas') + ', con su día: están en El equipo, en la ficha de cada uno.'));
+  if (van) t.append(el('div', 's l', '👥 ' + (van === 1 ? 'Otra ya está repartida' : 'Otras ' + van + ' ya están repartidas') + ', con su día y quién las hace: están en El equipo, en la ficha de cada uno.'));
   t.open = !memo.leer('cuadernoCerrado'); t.ontoggle = () => memo.poner('cuadernoCerrado', !t.open); caja.append(t);      // queda como lo dejaste, en este dispositivo
   return caja;
+}
+/** Lo que hay que ver con Claude, listo para pegar en el chat. */
+function copiaClaude() {
+  const b = boton('📋 Copiar para Claude', 'm', async () => {
+    const t = Isa.paraClaude(Isa.conClaude(memo.leer('datos') || {}));
+    try { await navigator.clipboard.writeText(t); b.textContent = '✅ Copiado: pegalo en el chat'; }
+    catch (x) { const a = el('textarea'); a.value = t; a.readOnly = true; a.rows = 8; a.style.width = '100%'; b.replaceWith(a); a.focus(); a.select(); }      // si no deja copiar, queda el texto marcado
+    setTimeout(() => { b.textContent = '📋 Copiar para Claude'; }, 4000);
+  });
+  return b;
 }
 /** En la charla: la lista numerada, con los mismos botones. */
 function listaCuaderno(ids) {
   if (!ids || !ids.length) return;
   const l = Isa.cuaderno(memo.leer('datos') || {});
-  globos.append(el('div', 'c', ...ids.map((id, i) => { const x = l.find(y => y.id === id); return x ? anotacion(x, i + 1, true) : null; }))); globos.scrollTop = globos.scrollHeight;
+  globos.append(el('div', 'c', ...ids.map((id, i) => { const x = l.find(y => y.id === id); return x ? anotacion(x, i + 1, true) : null; }), ids.every(id => { const x = l.find(y => y.id === id); return x && Isa.quienes(x).includes('claude'); }) ? copiaClaude() : null)); globos.scrollTop = globos.scrollHeight;
 }
 // 🔌 Prender la app de la PC (Pablo, 25/12/2026: sin el botón suelto). La PC contesta con un aviso «prender-…».
 function tarjetaPC(d) {
@@ -699,7 +722,7 @@ function lasHoras(d) {
     h.rep && rep && h.usd - rep > 0.5 ? el('div', 's', 'Falta repartir ' + us(h.usd - rep) + ': son clientes sin horas medidas.') : null, h.prov ? el('div', 's', 'Los honorarios son provisorios: van los últimos que facturaste.') : null, h.prueba ? el('div', 's', 'Es un mes de prueba: cuenta de verdad desde el 01/' + h.desde.slice(5) + '.') : null, det), r].filter(Boolean);
 }
 /** 👥 El equipo: qué tiene asignado cada uno y cuánto gasta (Pablo, 26/12/2026). Los nombres son los de Avatares/Equipo.json de la PC. */
-const EQUIPO = [['pablo', 'Pablo', 'CEO'], ['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma'], ['sueldos', 'Contador de sueldos', 'Empleado'], ['impuestos', 'Contador de impuestos', 'Empleado'], ['tiempo', 'Contador del tiempo', 'Empleado']];
+const EQUIPO = [['pablo', 'Pablo', 'CEO'], ['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma'], ['sueldos', 'Contador de sueldos', 'Empleado'], ['impuestos', 'Contador de impuestos', 'Empleado'], ['tiempo', 'Contador del tiempo', 'Empleado'], ['claude', 'Claude', 'Arma la app con vos']];
 const hs = m => m >= 59.5 ? Math.floor(Math.round(m) / 60) + ' h ' + String(Math.round(m) % 60).padStart(2, '0') : m >= 1 ? Math.round(m) + ' min' : 'menos de 1 min', par = (a, b, k) => el('div', 'f' + (k || ''), el('span', '', a), el('span', '', b));
 function tarjetaEquipo(d) {
   const g = Isa.gasto(d, new Date()), todas = Isa.abiertas(d), us = n => conComa(n) || '0,00', caja = el('div', 'c'), e = el('div', 's', avisoEquipo), cu = n => n + (n === 1 ? ' tarea' : ' tareas');
@@ -712,15 +735,16 @@ function tarjetaEquipo(d) {
   const eq = d.equipo || {}, mm = (eq.meses || [])[0], gente = EQUIPO.map(([q, n, rol]) => (eq.gente || []).find(x => x.q === q) || { q, n, rol, d: '' });
   gente.forEach(({ q, n: nombre, rol, d: corta }) => {
     const suyo = (mm && mm.g[q]) || {}, clientes = mm ? mm.c.filter(x => x[3][q]).map(x => [x[0], x[3][q]]).sort((a, b) => b[1] - a[1]) : [];
-    const suyas = todas.filter(x => q === 'pablo' ? x.k !== 'sug' && x.yo : q === 'daniela' ? x.k === 'ag' && x.sola : x.k !== 'sug' && x.con === q), prop = todas.filter(x => x.k === 'sug' && x.de === q), x = (g && g.quien.find(y => y.q === q)) || {}, i = el('img', 'cara'); i.src = 'caras/' + q + '.svg'; i.alt = '';
-    const fijas = (((d.equipo || {}).fijas || {})[q]) || [], gasta = !g ? '' : q === 'pablo' ? (g.fijo ? ' · Claude ' + us(g.fijo) + ' por mes' : '') : !x.usd && /^(sueldos|impuestos|tiempo)$/.test(q) ? ' · no gasta IA' : ' · gastó ' + us(x.usd) + (x.tope ? ' de ' + us(x.tope) : '');
+    const suyas = todas.filter(x => x.k !== 'sug' && (Isa.quienes(x).includes(q === 'pablo' ? 'yo' : q) || (q === 'daniela' && x.k === 'ag' && x.sola))), prop = todas.filter(x => x.k === 'sug' && x.de === q), x = (g && g.quien.find(y => y.q === q)) || {}, i = el('img', 'cara'); i.src = 'caras/' + q + '.svg'; i.alt = '';
+    const fijas = (((d.equipo || {}).fijas || {})[q]) || [], gasta = !g ? '' : q === 'pablo' ? (g.fijo ? ' · Claude ' + us(g.fijo) + ' por mes' : '') : q === 'claude' ? '' : !x.usd && /^(sueldos|impuestos|tiempo)$/.test(q) ? ' · no gasta IA' : ' · gastó ' + us(x.usd) + (x.tope ? ' de ' + us(x.tope) : '');
     const cuantas = [fijas.length ? fijas.length + (fijas.length === 1 ? ' fija' : ' fijas') : '', suyas.length ? (fijas.length ? suyas.length + ' extra' : cu(suyas.length)) : ''].filter(Boolean).join(' y ') || (suyo.h ? suyo.h.length + (suyo.h.length === 1 ? ' tarea hecha' : ' tareas distintas hechas') : q === 'tiempo' ? 'Trabaja de fondo' : 'Sin tareas');
     const buenos = (suyo.e || []).filter(y => !anulado(d, y[0], y[4]));
     const m = el('details', 'mi', el('summary', '', i, el('div', 'q', el('b', '', nombre), el('div', 's', rol), el('div', 's', (suyo.m ? '⏱️ ' + hs(suyo.m) + ' · ' : '') + cuantas + (prop.length ? ' · propone ' + prop.length : '') + gasta), buenos.length ? el('div', 's ok', '🎯 ' + cuantosErrores(buenos.length)) : null, x.pide ? el('div', 's mal', '⚠️ Te pide permiso para gastar') : null)));
     m.open = abiertos.has(q); m.ontoggle = () => { if (m.open) abiertos.add(q); else abiertos.delete(q); };
     if (corta) m.append(el('div', 's l', corta));
-    m.append(...(q === 'pablo' ? lasHoras(d) : clientes.length ? [suTiempo(q, suyo, clientes, mm)] : []), ...(q === 'tiempo' ? [loQueViene(d)] : []), ...susErrores(q, suyo, mm, anula), ...fijas.map(tareaFija), ...((fijas.length || q === 'pablo') && suyas.length + prop.length ? [el('div', 'gr', q === 'pablo' ? '📌 Mis tareas' : 'Extra')] : []), ...[...suyas, ...prop].map(y => anotacion(y, 0, false, q)));
+    m.append(...(q === 'pablo' ? lasHoras(d) : clientes.length ? [suTiempo(q, suyo, clientes, mm)] : []), ...(q === 'tiempo' ? [loQueViene(d)] : []), ...(q === 'claude' ? [] : susErrores(q, suyo, mm, anula)), ...fijas.map(tareaFija), ...((fijas.length || q === 'pablo') && suyas.length + prop.length ? [el('div', 'gr', q === 'pablo' ? '📌 Mis tareas' : 'Extra')] : []), ...[...suyas, ...prop].map(y => anotacion(y, 0, false, q)));
     const he = q === 'pablo' ? Isa.cuaderno(d).filter(y => y.h) : []; if (he.length) m.append(el('details', 'mas', el('summary', 's', 'Ver lo hecho (' + he.length + ')'), ...he.map(y => el('div', 's', '✔ ' + y.h.slice(0, 5) + ' · ' + y.t))));
+    if (q === 'claude' && suyas.length) m.append(copiaClaude());
     if ((d.informes || {})[q]) m.append(boton('📄 Su último informe', '', () => { mandar('pasame el informe del ' + (q === 'jefe' ? 'jefe' : 'vigía')); $('isa').scrollIntoView({ behavior: 'smooth' }); }));
     if (g && q === 'pablo') m.append(...renglonMonto('fijo', 'Claude, por mes', g.fijo || 0, 1, 0, manda), el('div', 's l', 'Es tu suscripción, en dólares. No entra en el límite del equipo: con ella, este mes son ' + us(g.van + (g.fijo || 0)) + '.'));
     else if (g && /^(jefe|diablo|vigia)$/.test(q)) m.append(...renglonMonto(q, 'Límite por mes', x.tope || 0, 0.1, x.si, manda), el('div', 's l', (x.ult ? 'La última vez costó ' + us(x.ult) + '. ' : '') + '«Extra» lo deja gastar una vez aunque se pase; vale 24 horas.'));

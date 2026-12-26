@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.12.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.13.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -155,7 +155,7 @@ function pintar(d, estado) {
   (d.novedades || []).forEach(n => h.push(novedad(n)));
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
   h.push(...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
-  h.push(tarjetaCuaderno(d));
+  h.push(tarjetaCuaderno(d), tarjetaEquipo(d));
   h.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
   const rel = tarjetaReloj(d); if (rel) h.push(rel);
   h.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
@@ -170,10 +170,11 @@ function eligeDia(v, txt, manda) {
   i.type = 'date'; i.value = v || ''; i.setAttribute('aria-label', 'Para qué día'); i.onchange = i.oninput = ver; ver();
   return el('div', 'g det', el('div', 'dia', i, n), b);
 }
-function anotacion(x, num, tras) {
+function anotacion(x, num, tras, donde) {
+  const yo = (donde || '') + x.id;
   const p = Isa.plazo(x, new Date()), d = Isa.diaDe(x), sug = x.k === 'sug', t = el('div', 'an' + (x.p ? ' p' + x.p : ''));
-  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : x.yo ? 'lo ves vos solo' : x.sola ? 'lo hago yo' : '';
-  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? (x.ms ? 'Agendada para ' : 'Para ') + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
+  const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? (x.r ? 'ya contestó ' : 'lo ve ') + Isa.AVATAR[x.con] : x.yo ? '🙋 lo ves vos solo' : x.sola ? 'lo hago yo' : '';
+  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? '📅 Agendada para el ' + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
   const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, x.con || sug ? (i => { i.src = 'caras/' + (x.con || x.de) + '.svg'; i.alt = ''; return i; })(el('img', 'cara')) : null,
     el('div', '', (x.p ? Isa.PUNTO[x.p] + ' ' : '') + x.t, el('div', 's', [x.c, quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
@@ -181,7 +182,7 @@ function anotacion(x, num, tras) {
   const manda = op => hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras), abrir = () => {
     t.querySelectorAll('.det').forEach(y => y.remove());
     if (abierto) { abierto = false; abierta = ''; asoma(); return; }
-    abierto = true; abierta = x.id;
+    abierto = true; abierta = yo;
     const f = [];
     if (x.d) f.push(el('div', 's l det', x.d));
     if (x.k === 'ag') f.push(...deAgenda(x, t, e, tras));
@@ -189,17 +190,19 @@ function anotacion(x, num, tras) {
       el('div', 's l det', 'Para qué día'), eligeDia(x.f, '📅 Agendar', v => manda('dia|' + x.id + '|' + v)));
     if (!x.fijo) {
       f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...[1, 2, 3].map(k => ficha(Isa.PUNTO[k] + ' ' + k, x.p === k, () => manda('pri|' + x.id + '|' + k))), ficha('Sin', !x.p, () => manda('pri|' + x.id + '|'))));
-      if (!sug) f.push(el('div', 's l det', 'Quién lo ve'), el('div', 'g det', ficha('🙋 Lo veo yo solo', x.yo, () => manda('con|' + x.id + '|yo')), ficha('Vos y yo', !x.yo && !x.con, () => manda('con|' + x.id + '|')),
-        ...Object.entries(Isa.AVATAR).map(([k, v]) => ficha(v.charAt(0).toUpperCase() + v.slice(1), x.con === k, () => manda('con|' + x.id + '|' + k)))));
+      if (!sug) f.push(el('div', 's l det', 'Quién lo ve'), el('div', 'g caras det', ...[['yo', 'Yo solo'], ['', 'Daniela y yo'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía']].map(([k, n]) => {
+        const si = k === 'yo' ? !!x.yo : !x.yo && (x.con || '') === k, b = ficha('', si, () => manda('con|' + x.id + '|' + k)), i = k === 'yo' ? el('span', 'emo', '🙋') : el('img', 'cara'); if (k !== 'yo') { i.src = 'caras/' + (k || 'daniela') + '.svg'; i.alt = ''; }
+        b.append(i, el('span', 's', n)); return b;
+      })));
     }
     f.forEach(y => t.insertBefore(y, e));
   };
   cab.onclick = abrir; cab.setAttribute('role', 'button'); cab.tabIndex = 0; cab.onkeydown = y => { if (y.key === 'Enter') abrir(); };
   t.append(cab, e);
-  if (!num && abierta === x.id) abrir(); else asoma();
+  if (!num && abierta === yo) abrir(); else asoma();
   return t;
 }
-const cuandoDia = f => new Date(f + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const cuandoDia = f => new Date(f + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('-', '/');
 /** Algo agendado: la llave, hacerlo ahora, hecho y pasarlo de día. El calendario se toca con «mover», que no espera a la PC. */
 const faltaLlave = a => !!a.llave && !a.llave.dada && !a.mandada && !a.llave.no;
 function deAgenda(x, t, e, tras) {
@@ -258,7 +261,7 @@ function enlace(txt, url) {
 function tarjetaNavegador() {
   const s = el('select'); [['chrome', 'Chrome'], ['safari', 'Safari']].forEach(([k, t]) => s.append(new Option(t, k, false, (k === 'chrome') === conChrome())));
   s.onchange = () => memo.poner('navegador', s.value);
-  return el('div', 'c', el('b', '', '🌐 Botones que abren la app de la PC'), el('div', 'g', el('span', '', 'Abrir con'), s), el('div', 's l', 'Elegí donde tenés guardada la contraseña, así entrás con tu cara. Vale para este dispositivo.'));
+  return el('div', 'c', el('b', '', '🌐 Con qué navegador abro la app de la PC'), el('div', 'g', el('span', '', 'Abrir con'), s), el('div', 's l', 'Es para botones como «Hacerlo ahora» o «Dar la llave», que te llevan a la app de la PC. Elegí el navegador donde tenés guardada la contraseña, así entrás con tu cara. Vale para este dispositivo.'));
 }
 /** ▶️ Lo que largás vos desde la app de la PC: el botón va en la propuesta y también cuando ya está agendado. */
 function enlaceDe(titulo) { const u = Isa.enlaceDe(memo.leer('datos') || {}, titulo); return u ? enlace('▶️ Hacerlo ahora', u) : null; }
@@ -323,9 +326,10 @@ async function config() {
     disp.append(el('div', 'l', (d.silencio ? '🔕 ' : '') + d.nombre + (mio ? ' (este)' : ''), el('span', 's', d.desde ? ' desde el ' + d.desde : '')), el('div', 'g', boton('🔔 Probar', '', mandar('probar')), boton(d.silencio ? '🔔 Activar' : '🔕 Silenciar', '', mandar(d.silencio ? 'activar' : 'silenciar')), boton('✖ Quitar', '', mandar('quitar'))), m);
   });
   disp.append(el('div', 's l', '🔕 Silenciado sigue conectado y lo podés usar igual, pero no suena.'), el('div', 's l', 'Para conectar otro o resetear todos: app de la PC → 📱 Dispositivos.'));
-  cuerpo.replaceChildren(volver, el('div', 'c', el('b', '', '⚙️ Configuración'), el('div', 'g', el('span', '', '☀️ Saludo a las'), hora, el('span', '', 'Fin de semana'), finde,
+  cuerpo.replaceChildren(volver, el('div', 'c', el('b', '', '☀️ Saludo y avisos'), el('div', 'g', el('span', '', '☀️ Saludo a las'), hora, el('span', '', 'Fin de semana'), finde,
     el('span', '', '💡 Avisos durante el día'), dia, el('span', '', 'Avisar hasta las'), hasta, boton('💾 Guardar', 'm w', guardar)),
-    el('div', 's l', 'Es la hora de donde estás (' + r.zona.split('/').pop().replace(/_/g, ' ') + '). Puede llegar hasta 15 minutos después.'), e), disp, tarjetaCara(), ...(r.ia ? [tarjetaIA(r.ia)] : []), ...[tarjetaGasto(memo.leer('datos'))].filter(Boolean), ...(esIOS ? [tarjetaNavegador()] : []), tarjetaVoz(), tarjetaEquipo());
+    el('div', 's l', 'Es la hora de donde estás (' + r.zona.split('/').pop().replace(/_/g, ' ') + '). Puede llegar hasta 15 minutos después.'), e), disp, tarjetaCara(), ...(r.ia ? [tarjetaIA(r.ia)] : []), ...(esIOS ? [tarjetaNavegador()] : []), tarjetaVoz());
+  cuerpo.querySelectorAll('.c').forEach(plegar);
 }
 
 /** 🔑 Activar la llave con la cara (cara.js). Un toque por paso: el iPhone pide un toque cada vez que muestra la cara. */
@@ -607,41 +611,47 @@ function monto(v, paso, vacio, cambio) {
   const b = (t, s, n) => { const x = boton(t, '', () => mueve(s)); x.setAttribute('aria-label', n); return x; };
   return { num, caja: el('div', 'monto', b('▼', -1, 'Bajar'), i, b('▲', 1, 'Subir')) };
 }
-let gastoAbierto = false;
-/** Cerrada es un renglón; abierta, uno por avatar. «Extra» lo deja gastar una vez aunque se pase (Pablo, 26/12/2026: «que no me ocupe más espacio»). */
-function tarjetaGasto(d, dicho) {
-  const g = d && Isa.gasto(d, new Date()); if (!g) return null;
-  const corto = n => { const x = n.replace(/^el /, '').split(' ')[0]; return x.charAt(0).toUpperCase() + x.slice(1); }, e = el('div', 's'), t = el('div', 'c'), det = el('details', 'pliega', el('summary', '', el('b', '', '💰 IA del equipo'), el('span', 's', 'US$ ' + (conComa(g.van) || '0,00') + (g.tope ? ' de ' + conComa(g.tope) : ''))));
-  det.open = gastoAbierto; det.ontoggle = () => { gastoAbierto = det.open; }; t.append(det);
-  const campos = [], ver = () => { const l = campos.filter(c => c.m.num() !== c.v), mal = campos.some(c => !(c.m.num() <= TOPE_IA) || (c.q === '' && !c.m.num())); g_.hidden = !l.length; g_.disabled = mal; e.textContent = mal ? 'Poné un número entre 0,01 y ' + TOPE_IA + '.' : ''; };
-  const manda = async l => {
-    const bs = [...t.querySelectorAll('button,input')].filter(b => !b.disabled); bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…';
-    try {
-      for (const f of l) await f();
-      const x = sinQuitadas(await llamar('datos', Intl.DateTimeFormat().resolvedOptions().timeZone)); memo.poner('datos', x); t.replaceWith(tarjetaGasto(x, '✅ Guardado') || '');
-    } catch (x) { bs.forEach(b => { b.disabled = false; }); ver(); e.textContent = '⚠️ No se guardó todo: ' + x.message; }
-  };
-  const orden = o => llamar('pendiente', 'PRESUPUESTO|' + o);
-  const fila = (q, n, usd, v, paso, si) => {
-    const c = { q, v, m: monto(v, paso, 'Sin límite', () => ver()) }; campos.push(c);
-    const x = q ? boton(si ? '✔ Extra' : 'Extra', si ? 'm' : '', () => manda([() => orden((si ? 'quitar|' : 'permiso|') + q)])) : null; if (x) x.setAttribute('aria-label', (si ? 'Quitarle' : 'Darle') + ' permiso para gastar una vez de más: ' + n);
-    det.append(el('div', 'fg', el('div', '', n, el('div', 's', conComa(usd) || '0,00')), c.m.caja, x));
-  };
-  const g_ = boton('💾 Guardar', 'm', () => manda(campos.filter(c => c.m.num() !== c.v).map(c => async () => { const n = c.m.num(); await orden(c.q ? 'tope|' + c.q + '|' + (n ? n.toFixed(2) : '') : 'mes|' + n.toFixed(2)); c.v = n; })));
-  fila('', 'Equipo', g.van, g.tope || 0, 0.5);
-  g.quien.filter(x => Isa.AVATAR[x.q]).forEach(x => fila(x.q, corto(x.n), x.usd || 0, x.tope || 0, 0.1, x.si));
-  det.append(el('div', 's l', 'Lo gastado y el límite por mes, en dólares. «Extra» lo deja gastar una vez aunque se pase; vale 24 horas.'), g_, e); ver(); if (dicho) e.textContent = dicho;
-  return t;
+/** Un renglón para cambiar un límite: ▼ número ▲ y, si es de un avatar, «Extra» (gastar una vez aunque se pase; vale 24 horas). */
+function renglonMonto(q, nombre, v, paso, si, manda) {
+  const g = boton('💾 Guardar', 'm', () => manda((q ? 'tope|' + q + '|' : 'mes|') + (m.num() ? m.num().toFixed(2) : ''))), e = el('div', 's mal');
+  const m = monto(v, paso, 'Sin límite', () => { const n = m.num(), mal = !(n <= TOPE_IA) || (!q && !n); g.hidden = n === v; g.disabled = mal; e.textContent = mal ? 'Poné un número entre 0,01 y ' + TOPE_IA + '.' : ''; });
+  g.hidden = true;
+  const x = q ? boton(si ? '✔ Extra' : 'Extra', si ? 'm' : '', () => manda((si ? 'quitar|' : 'permiso|') + q)) : null; if (x) x.setAttribute('aria-label', (si ? 'Quitarle' : 'Darle') + ' permiso para gastar una vez de más: ' + nombre);
+  return [el('div', 'fg', el('div', '', nombre), m.caja, x), e, g];
 }
+const abiertos = new Set(); let avisoEquipo = '';
+/** 👥 El equipo: qué tiene asignado cada uno y cuánto gasta (Pablo, 26/12/2026). Los nombres son los de Avatares/Equipo.json de la PC. */
+const EQUIPO = [['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma']];
+function tarjetaEquipo(d) {
+  const g = Isa.gasto(d, new Date()), todas = Isa.abiertas(d), us = n => conComa(n) || '0,00', caja = el('div', 'c'), e = el('div', 's', avisoEquipo), cu = n => n + (n === 1 ? ' tarea' : ' tareas');
+  const manda = async o => {
+    const bs = [...caja.querySelectorAll('button,input')].filter(b => !b.disabled); bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…';
+    try { await llamar('pendiente', 'PRESUPUESTO|' + o); avisoEquipo = '✅ Guardado'; setTimeout(() => { avisoEquipo = ''; }, 5000); await inicio(); } catch (x) { bs.forEach(b => { b.disabled = false; }); e.textContent = '⚠️ No se guardó: ' + x.message; }
+  };
+  const t = el('details', 'pliega', el('summary', '', el('b', '', '👥 El equipo'), g ? el('span', 's', 'Gastó US$ ' + us(g.van) + (g.tope ? ' de ' + us(g.tope) : '')) : null));
+  EQUIPO.forEach(([q, nombre, rol]) => {
+    const suyas = todas.filter(x => q === 'daniela' ? x.k === 'ag' && x.sola : x.k !== 'sug' && x.con === q), prop = todas.filter(x => x.k === 'sug' && x.de === q), x = (g && g.quien.find(y => y.q === q)) || {}, i = el('img', 'cara'); i.src = 'caras/' + q + '.svg'; i.alt = '';
+    const m = el('details', 'mi', el('summary', '', i, el('div', 'q', el('b', '', nombre), el('div', 's', (suyas.length ? cu(suyas.length) : 'Sin tareas') + (prop.length ? ' · propone ' + prop.length : '') + (g ? ' · gastó ' + us(x.usd) + (x.tope ? ' de ' + us(x.tope) : '') : '')), x.pide ? el('div', 's mal', '⚠️ Te pide permiso para gastar') : null)));
+    m.open = abiertos.has(q); m.ontoggle = () => { if (m.open) abiertos.add(q); else abiertos.delete(q); };
+    m.append(el('div', 's', rol + '.'), ...[...suyas, ...prop].map(y => anotacion(y, 0, false, q)));
+    if ((d.informes || {})[q]) m.append(boton('📄 Su último informe', '', () => { mandar('pasame el informe del ' + (q === 'jefe' ? 'jefe' : 'vigía')); $('isa').scrollIntoView({ behavior: 'smooth' }); }));
+    if (g && q !== 'daniela') m.append(...renglonMonto(q, 'Límite por mes', x.tope || 0, 0.1, x.si, manda), el('div', 's l', (x.ult ? 'La última vez costó ' + us(x.ult) + '. ' : '') + '«Extra» lo deja gastar una vez aunque se pase; vale 24 horas.'));
+    if (q === 'daniela') m.append(el('div', 's l', 'Entre sus tareas están las que hace sola, con la PC prendida. Su límite de gasto es aparte: está en ⚙️.'));
+    t.append(m);
+  });
+  if (g) {
+    const otros = g.quien.filter(x => !EQUIPO.some(y => y[0] === x.q) && x.usd);
+    t.append(el('div', 'an', el('b', '', '💰 Límite de todo el equipo'), ...renglonMonto('', 'Por mes, en dólares', g.tope || 0, 0.5, 0, manda), otros.length ? el('div', 's l', 'En la suma también entran: ' + otros.map(x => x.n + ', ' + us(x.usd)).join('; ') + '.') : null));
+  }
+  t.append(e); t.open = !memo.leer('equipoCerrado'); t.ontoggle = y => { if (y.target === t) memo.poner('equipoCerrado', !t.open); }; caja.append(t);
+  return caja;
+}
+/** Una tarjeta de ⚙️ que se abre al tocar el título. */
+function plegar(c) { const b = c.querySelector('b'), t = el('details', 'pliega', el('summary', '', b)); t.append(...c.childNodes); c.replaceChildren(t); return c; }
 function tarjetaIA(x) {
   const us = n => 'US$ ' + n.toFixed(n < 0.1 ? 3 : 2).replace('.', ',');
   return el('div', 'c', el('b', '', '🧠 IA de Daniela'), el('div', 'l', !x.clave ? 'Todavía sin la clave: entiende con las reglas de siempre.' : x.usd >= x.tope ? 'Llegó al tope de este mes: hasta el 1° entiende con las reglas de siempre.' : x.fallo ? '⚠️ La última vez no anduvo: ' + x.fallo + '. Mientras tanto usa las reglas de siempre.' : 'Prendida.'),
     el('div', 'f', el('span', '', 'Este mes'), el('span', '', us(x.usd) + ' de ' + us(x.tope))), el('div', 'f', el('span', '', 'Veces que la usé'), el('span', '', String(x.n))));
-}
-/** 👥 Quién es quién (Pablo, 25/12/2026). Los mismos textos que Avatares/Equipo.json de la PC. */
-const EQUIPO = [['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma']];
-function tarjetaEquipo() {
-  return el('div', 'c', el('b', '', '👥 El equipo'), ...EQUIPO.map(([id, nombre, rol, futuro]) => { const i = el('img', 'cara'); i.src = 'caras/' + id + '.svg'; i.alt = ''; return el('div', 'quien', i, el('div', '', el('b', '', nombre), el('div', 's', rol + (futuro ? ' · próximamente' : '')))); }));
 }
 function tarjetaVoz() {
   const s = el('input'), n = el('span', 's');

@@ -369,7 +369,7 @@ const Isa = (() => {
   /** Con prioridad y sin día: Daniela te pregunta cuándo. La 1, siempre; la 2 y la 3, cuando quedan pocos días. */
   const sinDia = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.p && !diaDe(x) && (!x.con || x.r) && (x.p === 1 || (x.tp && dias(deIso(x.tp), partes(ahora)) <= 5)));
   const preguntaDia = (l, ahora) => 'Pablo, «' + nombreDe(l[0]) + '» tiene prioridad ' + l[0].p + ' y todavía no está agendado' + (l[0].tp ? dias(deIso(l[0].tp), partes(ahora)) < 0 ? '. El plazo venció el ' + ddmm(l[0].tp) : '. Hay plazo hasta el ' + ddmm(l[0].tp) : '') + '.' + (l.length > 1 ? ' Y tenés ' + (l.length - 1) + ' más así.' : '') + ' ¿Cuándo lo vas a hacer?';
-  const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || ((a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
+  const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
   /** Los números de la última lista que te mostró; si no te mostró ninguna, el orden de siempre. */
   const numeradas = (datos, estado) => { const l = cuaderno(datos), v = estado && estado.lista; return v ? v.map(id => l.find(x => x.id === id) || null) : abiertas(datos); };
   /** Lo que hay que preguntarte hoy: con fecha cumplida. Lo que es para ver con otro espera a que ese otro conteste. */
@@ -549,6 +549,13 @@ const Isa = (() => {
   function pideGasto(n) {
     if (R.anotar.test(n) || (R.agendar.test(n) && !/^\s*pone\w*\s+(?:el |un )?(?:presupuesto|tope|limite)\b/.test(n))) return null;
     const con = avatarDe(n), monto = montoDicho(n), ia = /\b(?:ia|inteligencia artificial)\b/.test(n), tema = ia || con || /\bpresupuesto\b/.test(n), limite = /\b(?:tope|limite|maximo|presupuesto)\b/.test(n), pregunta = /\b(?:cuant\w+|como)\b/.test(n);
+    const todos = /\b(?:equipo|avatares|todos)\b/.test(n), sube = /\b(?:sub[ie]\w*|aument\w+|agreg\w+|sum[ae]\w*)\b/.test(n), baja = /\b(?:baj\w+|reduc\w+|recort\w+)\b/.test(n);
+    if (/\bextra\b/.test(n) && !pregunta && (con || ia || limite || todos)) return { que: /\b(?:sac\w+|quit\w+|anul\w+|cancel\w+)\b/.test(n) ? 'quitar' : 'permiso', con };
+    if ((sube || baja) && !pregunta && (con || ia || limite || todos)) {      // «subile 50 centavos» suma; «subilo a 50 centavos» lo deja en eso
+      if (monto && !new RegExp('\\b(?:a|en|hasta)\\s+(?:\\d|(?:' + NUMS_ + ')\\b)').test(n)) return { que: 'suma', con, monto: sube ? monto : -monto };
+      if (!monto && limite) return { que: 'cuanto', con };
+    }
+    if (/\brend\w+\b.*\bcuentas?\b/.test(n) || (pregunta && /\bgast\w+/.test(n) && (todos || /\bcada (?:uno|avatar)\b/.test(n))) || (con && /\bcuant\w+\b.*\bqued\w+/.test(n))) return { que: 'ver', con };
     if (monto && !pregunta && (con || ia || limite || /\b(?:equipo|avatares|todos)\b/.test(n)) && (limite || /\b(?:gast\w+|pas\w+|des|dale|dejal\w+|hasta|mas de)\b/.test(n))) return { que: con ? 'tope' : 'mes', con, monto };
     if (con && limite && /\b(?:sac\w+|quit\w+|sin|borr\w+)\b/.test(n)) return { que: 'sintope', con };
     if (/\bautori[zc]\w+/.test(n) || (con && /\b(?:dale|darle|le doy|tiene) (?:el )?permiso\b|\bdejal\w* gastar\b|\bque gaste\b/.test(n))) return con || /^\s*(?:si |dale |bueno )*autori[zc]\w+\s*$/.test(n) || ia ? { que: 'permiso', con } : null;
@@ -574,6 +581,17 @@ const Isa = (() => {
     const g = gasto(datos, ahora), mas = { tipo: 'mas' };
     if (!g) return di('Todavía no tengo los números de la IA. Me los pasa la PC cuando la prendés.', mas, { voz: 'Te lo dejo en pantalla.' });
     const x = g.quien.find(y => y.q === p.con) || {}, manda = (o, listo, atras) => di('Un segundo…', mas, { accion: { f: 'pendiente', a: ['PRESUPUESTO|' + o] }, listo, listoVoz: 'Listo.', deshacer: atras ? { gasto: 'PRESUPUESTO|' + atras } : null, opciones: atras ? ['Deshacer'] : null });
+    if (p.que === 'cuanto') return di('¿Cuánto le pongo? Decime, por ejemplo: ' + (p.con ? alQue(p.con) + ' no más de 50 centavos' : 'el equipo puede gastar 3 dólares') + '. O subile un poco: ' + (p.con ? 'subile 20 centavos ' + alQue(p.con) : 'subí un dólar el presupuesto del equipo') + '.', mas, { voz: 'Te lo dejo en pantalla.' });
+    if (p.que === 'suma') {
+      const antes = p.con ? x.tope || 0 : g.tope || 0, queda = Math.round((antes + p.monto) * 100) / 100, de = p.con ? mayus(AVATAR[p.con]) : 'El equipo';
+      if (!antes) return di(de + ' no tiene un límite puesto. ¿Cuál le pongo? Decime, por ejemplo: ' + (p.con ? alQue(p.con) + ' no más de 50 centavos' : 'el equipo puede gastar 3 dólares') + '.', mas, { voz: 'Te lo dejo en pantalla.' });
+      if (queda <= 0) return di(de + ' tiene ' + usd(antes) + ' de límite: si le saco eso se queda sin nada. ¿Cuánto le dejo?', mas, { voz: 'Te lo dejo en pantalla.' });
+      return delGasto({ que: p.con ? 'tope' : 'mes', con: p.con, monto: queda }, datos, ahora, di);
+    }
+    if (p.que === 'quitar') {
+      const l = g.quien.filter(y => y.si && AVATAR[y.q]), q = p.con || (l.length === 1 ? l[0].q : '');
+      return q && l.some(y => y.q === q) ? manda('quitar|' + q, 'Listo, ' + AVATAR[q] + ' se queda sin el extra.', 'permiso|' + q) : di((q ? mayus(AVATAR[q]) + ' no tiene' : 'Nadie tiene') + ' un extra habilitado.', mas, { voz: 'Te lo dejo en pantalla.' });
+    }
     if (p.monto > 50) return di('El máximo que acepto es de 50 dólares por mes. ¿Cuánto le pongo?', mas, { voz: 'Te lo dejo en pantalla.' });
     if (p.que === 'mes') return manda('mes|' + p.monto.toFixed(2), 'Desde ahora el equipo puede gastar hasta ' + usd(p.monto) + ' por mes. ' + vaElMes({ ...g, tope: p.monto }) + '. Si algo se pasa, te pregunto antes.', g.tope ? 'mes|' + g.tope : '');
     if (p.que === 'tope') return manda('tope|' + p.con + '|' + p.monto.toFixed(2), 'Hecho: ' + AVATAR[p.con] + ' no gasta más de ' + usd(p.monto) + ' por mes sin preguntarte.', 'tope|' + p.con + '|' + (x.tope || ''));
@@ -584,8 +602,8 @@ const Isa = (() => {
       const y = g.quien.find(z => z.q === q) || {};
       return manda('permiso|' + q, 'Autorizado: ' + AVATAR[q] + ' puede gastar una vez' + (y.ult ? ', unos ' + usd(y.ult) : '') + ', aunque se pase. Vale por 24 horas. En un minuto ya lo podés correr.', 'quitar|' + q);
     }
-    if (p.con) return di(mayus(AVATAR[p.con]) + ' lleva ' + (x.usd ? usd(x.usd) : 'cero') + ' este mes' + (x.tope ? ', de ' + usd(x.tope) + ' que tiene de límite' : '') + '. ' + (x.ult ? 'La última vez costó ' + usd(x.ult) + '.' : 'Todavía no corrió nunca, o no sé cuánto cuesta.'), mas, { voz: 'Te lo dejo en pantalla.' });
-    const l = g.quien.filter(y => y.usd).sort((a, b) => b.usd - a.usd).map(y => y.n + ', ' + usd(y.usd)), queda = g.tope - g.van;
+    if (p.con) return di(mayus(AVATAR[p.con]) + ' lleva ' + (x.usd ? usd(x.usd) : 'cero') + ' este mes' + (x.tope ? ', de ' + usd(x.tope) + ' que tiene de límite' + (x.tope > (x.usd || 0) ? ': le quedan ' + usd(x.tope - (x.usd || 0)) : ', así que no le queda nada') : '') + '. ' + (x.si ? 'Tiene un extra habilitado. ' : '') + (x.ult ? 'La última vez costó ' + usd(x.ult) + '.' : 'Todavía no corrió nunca, o no sé cuánto cuesta.'), mas, { voz: 'Te lo dejo en pantalla.' });
+    const l = g.quien.filter(y => y.usd).sort((a, b) => b.usd - a.usd).map(y => y.n + ', ' + usd(y.usd) + (y.tope ? ' de ' + usd(y.tope) : '')), queda = g.tope - g.van;
     return di(vaElMes(g) + (g.tope ? queda > 0 ? ': quedan ' + usd(queda) + '. ' : ': ya nos pasamos, así que hasta el 1° no corre nada sin tu permiso. ' : '. ') + (l.length ? 'En qué se fue: ' + l.join('; ') + '. ' : '') + (g.saldo !== null && g.saldo !== undefined ? 'De lo que cargaste en la cuenta quedan ' + usd(g.saldo) + '.' : ''), mas, { voz: 'Te lo dejo en pantalla.' });
   }
 
@@ -899,7 +917,7 @@ const Isa = (() => {
         case 'ver_cuaderno': { const c = norm(o.cliente || ''), l = abiertas(datos).filter(x => (!c || norm(x.c || '') === c) && (!o.con || x.con === o.con || x.de === o.con)); return mostrar(datos, di, l); }
         case 'ver_gasto': return delGasto({ que: 'ver', con: o.con }, datos, ahora, di);
         case 'autorizar_gasto': return delGasto({ que: 'permiso', con: o.con }, datos, ahora, di);
-        case 'poner_presupuesto': { const m = montoDicho(n); return m ? delGasto({ que: o.con ? 'tope' : 'mes', con: o.con, monto: m }, datos, ahora, di) : di('¿Cuánto le pongo? Decime, por ejemplo: el equipo puede gastar 3 dólares por mes.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' }); }
+        case 'poner_presupuesto': { const pg = pideGasto(n), m = montoDicho(n); if (pg && pg.que !== 'ver') return delGasto(pg, datos, ahora, di); return m ? delGasto({ que: o.con ? 'tope' : 'mes', con: o.con, monto: m }, datos, ahora, di) : di('¿Cuánto le pongo? Decime, por ejemplo: el equipo puede gastar 3 dólares por mes.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' }); }
         case 'ver_informe': return o.con ? informe(datos, o.con, di) : null;
         case 'cambiar_cuaderno': {                           // los números son los de <cuaderno>, que son los de la última lista
           const nums = numeradas(datos, estado), c = (o.cambios || []).map(k => ({ ...k, p: k.pri, x: nums[k.item - 1] })).filter(k => k.x), mes = /\b(?:mes que viene|proximo mes|otro mes)\b/.test(n) ? queHacer('mes que viene', ahora) : null;

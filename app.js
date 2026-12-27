@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.21.2', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.22.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -302,18 +302,22 @@ const borrador = new Map();
 /** Prioridad, día, hora y quién, con un solo Guardar (Pablo, 27/12/2026): si falta algo no deja, y dice qué. Lo tuyo va a tu calendario; lo de los demás, si lo tildás. */
 function arma(x, yo, guarda) {
   const sug = x.k === 'sug', a = x.a, dia0 = Isa.diaDe(x) || '', q0 = Isa.quienes(x).join(), p0 = x.p ? x.p : dia0 && (q0 || x.sola) ? 0 : null, hora0 = a ? horaLocal(a.ms) : horaLocal(Date.parse((dia0 || localDia()) + 'T09:00:00-03:00'));
-  const b = borrador.get(yo) || { p: p0, f: dia0, h: hora0, q: new Set(Isa.quienes(x)), cal: null }, f = [], falta = el('div', 's l det'), conDia = x.k !== 'ag' || !!a, conQuien = !sug;
-  const lista = () => Isa.enLista([...b.q].join(',')).join(), mio = () => b.q.has('yo') && x.k !== 'cal', alCal = () => !sug && (!!a || mio() || b.cal === true), ms = () => msDe(b.f, b.h);
+  const rep0 = x.rep || '', b = borrador.get(yo) || { p: p0, f: dia0, h: hora0, q: new Set(Isa.quienes(x)), cal: null, r: rep0 }, f = [], falta = el('div', 's l det'), conDia = x.k !== 'ag' || !!a, conQuien = !sug;
+  const lista = () => Isa.enLista([...b.q].join(',')).join(), mio = () => b.q.has('yo') && x.k !== 'cal', lejos = x.k === 'ag' && !a, alCal = () => !sug && !lejos && (!!a || mio() || b.cal === true), ms = () => msDe(b.f, b.h);
   const g = boton('💾 Guardar', 'm', () => {
-    const q = lista(), o = [], cal = alCal(), nuevo = cal && !a ? x.t.replace(/\s*…$/, '').slice(0, 140) + (x.c ? ' · ' + x.c : '') : '';
+    const q = lista(), o = [], cal = alCal(), nuevo = cal && !a ? Isa.conRep(x.t.replace(/\s*…$/, '').slice(0, 140) + (x.c ? ' · ' + x.c : ''), repite() ? b.r : '') : '';
     if (b.p !== (x.p || 0)) o.push('pri|' + x.id + '|' + (b.p || ''));
     if (!cal && conDia && b.f !== dia0) o.push('dia|' + x.id + '|' + b.f);
     if (conQuien && q !== q0) o.push('con|' + x.id + '|' + q);
+    if (x.k === 'ag' && repite() && b.r !== rep0) o.push('rep|' + x.id + '|' + b.r);
     if (nuevo) o.push('agenda|' + x.id);
-    borrador.delete(yo); guarda(o.join('¦'), nuevo || (a && ms() !== msDe(dia0, hora0)) ? ms() : 0, '✅ Guardado: ' + cuandoDia(b.f) + (cal ? ' a las ' + b.h : '') + (conQuien && q ? ', ' + Isa.aCargo(q) : '') + (nuevo ? '. Va a tu calendario.' : '.'), nuevo);
+    borrador.delete(yo); guarda(o.join('¦'), nuevo || (a && ms() !== msDe(dia0, hora0)) ? ms() : 0, '✅ Guardado: ' + cuandoDia(b.f) + (cal ? ' a las ' + b.h : '') + (cal && b.r && repite() ? ', cada ' + b.r : '') + (conQuien && q ? ', ' + Isa.aCargo(q) : '') + (nuevo ? '. Va a tu calendario.' : '.'), nuevo);
   }), hora = el('input'), chk = el('input'), cajaChk = el('label', 'chk det', chk, el('span', '', x.k === 'cal' ? 'Ponerla también en el calendario de la app (ya está en Clientes Mios)' : 'Ponerla también en mi calendario')), tira = el('div', 'tira det'), deldia = el('div', 's l det'), dia = eligeDia(b.f, v => { b.f = v; ver(); });
   hora.type = 'time'; hora.value = b.h; hora.setAttribute('aria-label', 'A qué hora'); hora.onchange = hora.oninput = () => { b.h = hora.value; ver(); };
   chk.type = 'checkbox'; chk.checked = b.cal === true; chk.onchange = () => { b.cal = chk.checked; ver(); };
+  // 🔁 Cada cuánto se repite (Pablo, 27/12/2026). Lo de los robots no: eso ya lo propone la app cada mes.
+  const repite = () => (alCal() || lejos) && !x.sola && x.k !== 'cal' && !x.fijo, sel = el('select', 'det', ...[...new Set(['', 'semana', 'mes', 'año', rep0])].map(r => { const y = el('option', '', r ? '🔁 Se repite cada ' + r : 'No se repite'); y.value = r; return y; })), ojoRep = el('div', 's l det');
+  sel.value = b.r || ''; sel.setAttribute('aria-label', 'Se repite'); sel.onchange = () => { b.r = sel.value; ver(); };
   const pinta = async () => {
     const f0 = b.f, hoy = localDia(); let l = null, l2 = null;
     if (!tira.childNodes.length) deldia.textContent = 'Mirando tu calendario…';
@@ -327,19 +331,20 @@ function arma(x, yo, guarda) {
   };
   let visto = null;
   const ver = () => {
-    const q = lista(), cal = alCal(), otro = b.p !== p0 || b.f !== dia0 || q !== q0 || (a && b.h !== hora0) || (cal && !a), no = [];
-    if (b.p !== p0 || b.f !== dia0 || q !== q0 || b.h !== hora0 || b.cal !== null) borrador.set(yo, b); else borrador.delete(yo);
+    const q = lista(), cal = alCal(), otro = (repite() && b.r !== rep0) || b.p !== p0 || b.f !== dia0 || q !== q0 || (a && b.h !== hora0) || (cal && !a), no = [];
+    if (b.p !== p0 || b.f !== dia0 || q !== q0 || b.h !== hora0 || b.cal !== null || b.r !== rep0) borrador.set(yo, b); else borrador.delete(yo);
     if (b.p === null) no.push('la prioridad'); if (!b.f) no.push('el día'); if (cal && !b.h) no.push('la hora'); if (conQuien && !q && !x.sola) no.push('quién la hace');
     const ya = !no.length && (b.f < localDia() || (cal && (!a || ms() !== msDe(dia0, hora0)) && ms() <= Date.now()));
     falta.textContent = no.length ? 'Para guardar falta: ' + no.join(', ').replace(/, ([^,]*)$/, ' y $1') + '.' : ya ? (b.f < localDia() ? 'Ese día ya pasó: elegí otro.' : 'Esa hora ya pasó: elegí otra.') : otro ? '' : 'Está todo guardado.';
     falta.classList.toggle('mal', !!no.length || ya); g.disabled = !otro || !!no.length || ya;
-    hora.hidden = !cal; cajaChk.hidden = sug || !!a || mio();
+    sel.hidden = !repite(); ojoRep.hidden = sel.hidden || !b.r; ojoRep.textContent = 'Cuando la marques como hecha, se agenda la que sigue.';
+    hora.hidden = !cal; cajaChk.hidden = sug || !!a || lejos || mio();
     const v = b.f + '|' + b.h + '|' + cal; if (conDia && v !== visto) { visto = v; pinta(); }
   };
   const pris = [[1, ' 1'], [2, ' 2'], [3, ' 3'], [0, ' Sin prioridad']].map(([k, n]) => { const t = ficha(Isa.PUNTO[k] + n, b.p === k, () => { b.p = k; pris.forEach(y => { const si = y === t; y.classList.toggle('m', si); y.setAttribute('aria-pressed', String(si)); }); ver(); }); return t; });
   f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...pris));
   if (conQuien) f.push(el('div', 's l det', 'Quién la hace (puede ser más de uno)'), eligeQuien(b.q, ver));
-  if (conDia) { dia.append(hora); f.push(el('div', 's l det', 'Para cuándo'), tira, dia, deldia, cajaChk); }
+  if (conDia) { dia.append(hora); f.push(el('div', 's l det', 'Para cuándo'), tira, dia, deldia, cajaChk, sel, ojoRep); } else f.push(sel, ojoRep);
   f.push(falta, el('div', 'g det', g)); ver();
   return f;
 }
@@ -349,7 +354,7 @@ function anotacion(x, num, tras, donde) {
   const p = Isa.plazo(x, new Date()), d = Isa.diaDe(x), sug = x.k === 'sug', t = el('div', 'an' + (x.p ? ' p' + x.p : ''));
   const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? 'A cargo: ' + Isa.nombrar(x.con) + (x.r ? ' · ya contestó ' + Isa.nombrar(Isa.contestaron(x).join(',')) : '') : x.sola ? 'lo hago yo' : 'sin asignar', caras = sug ? [x.de] : Isa.quienes(x);
   const enCal = d && !x.h && ((memo.leer('datos') || {}).cals || {})[x.k === 'cal' ? 'cal' : x.ms ? 'ag' : ''];      // en cuál de tus calendarios está
-  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' && !enCal ? 'Del calendario' : '', d ? (enCal ? '' : x.ms ? '🗓️ En tu calendario: ' : '📅 Para el ') + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
+  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' && !enCal ? 'Del calendario' : '', d ? (enCal ? '' : x.ms ? '🗓️ En tu calendario: ' : '📅 Para el ') + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') + (x.rep ? ' · 🔁 cada ' + x.rep : '') : p ? '' : 'Sin agendar'];
   const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, caras.length ? el('div', 'fila-caras' + (caras.length > 1 ? ' varias' : ''), ...caras.map(k => laCara(k))) : null,
     el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', enCal ? elCal(enCal, true) : null, cuandos.filter(Boolean).reverse().join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : p.tarde ? '' : 'ok'), (p.mal ? '⚠️ ' : p.tarde ? '🕐 ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
@@ -389,18 +394,19 @@ const cuandoDia = f => new Date(f + 'T12:00:00').toLocaleDateString('es-AR', { w
 /** Algo agendado: la llave, hacerlo ahora, hecho y pasarlo de día. El calendario se toca con «mover», que no espera a la PC. */
 const faltaLlave = a => !!a.llave && !a.llave.dada && !a.mandada && !a.llave.no;
 function deAgenda(x, t, e, tras) {
-  const a = x.a, f = []; if (!a) return [el('div', 's l det', 'Todavía no está en tu calendario: aparece en un rato.')];
+  const a = x.a, f = []; if (!a) return [el('div', 's l det', x.ms > Date.now() + 58 * 86400000 ? 'Falta para eso. El día y la hora los cambiás en tu calendario, o acá cuando falten menos de dos meses.' : 'Todavía no está en tu calendario: aparece en un rato.')];
   if (sinHacer(a) || a.atrasado) f.push(el('div', 's mal det', sinHacer(a) ? 'Ya pasó y no se hizo.' : 'Quedó atrasado.'));
   const p = a.id && (a.llave || a.mandada || Isa.esVep(a.titulo)) ? pideLlave(a, e) : null, ya = p ? null : enlaceDe(a.titulo);
   if (p) { p.classList.add('det'); f.push(p); } if (ya) f.push(el('div', 'g det', ya));
   if (!a.id) return f.concat(el('div', 's l det', 'Lo pusiste vos en el calendario: se cambia ahí.'));
   const mueve = (...m) => hacerNota(t, e, ['mover', a.id, ...m], tras);
-  f.push(el('div', 'g det', boton('✔ Hecho', 'm', () => mueve('hecho')), boton('⏩ Mañana', '', () => mueve('manana'))));
+  f.push(el('div', 'g det', boton('✔ Hecho', 'm', () => mueve('hecho')), boton('⏩ Mañana', '', () => mueve('manana')), x.rep ? boton('✔ Hecho y no repetir más', 'w', () => hacerNota(t, e, ['mover', a.id, 'hecho'], tras, ['pendiente', 'CUADERNO|rep|' + a.id + '|'])) : null));      // primero deja de repetirse: así la PC, al verla hecha, no agenda otra
   return f;
 }
-async function hacerNota(t, e, pedido, tras) {
+async function hacerNota(t, e, pedido, tras, antes) {
   const bs = [...t.querySelectorAll('button,input,select')].filter(b => !b.disabled); bs.forEach(b => { b.disabled = true; }); e.textContent = 'Un segundo…'; abierta = '';
   try {
+    if (antes) await llamar(...antes);
     await llamar(...pedido);
     if (pedido[0] === 'mover') { const d = memo.leer('datos') || {}, a = (d.agenda || []).find(y => y.id === pedido[1]); if (a) { if (pedido[2] === 'hecho') d.agenda = d.agenda.filter(y => y !== a); else { a.ms = pedido[2] === 'a' ? pedido[3] : a.ms + 86400000; a.atrasado = false; } memo.poner('datos', d); } }      // que no vuelva a mostrar el día viejo
     if (tras) { t.classList.add('ya'); t.querySelectorAll('.det').forEach(y => y.remove()); e.textContent = '✅ Listo'; } await inicio(); }

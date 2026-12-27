@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -710,7 +710,7 @@ function globo(quien, txt, siNo, abrir, opciones, cara, deja) {
 /** Lo que falta para agendar, con botones: manda lo mismo que dirías (Pablo, 27/12/2026). */
 function faltaElegir() {
   const e = charla.estado && charla.estado.espera; if (!e || e.tipo !== 'completar') return null;
-  const F = e.falta, p = e.pedido, b = { p: null, q: new Set(), r: '' }, t = el('div', 'g elige'), junto = el('div', 'g'), dia = el('input'), hora = el('input'), dig = [], h2 = n => String(n).padStart(2, '0');
+  const F = e.falta, p = e.pedido, b = { p: null, q: new Set(), r: '' }, t = el('div', 'g elige'), junto = el('div', 'g'), caja = eligeDia('', () => ver()), dia = caja.querySelector('input'), hora = el('input'), dig = [], h2 = n => String(n).padStart(2, '0');
   const ver = () => { ok.disabled = (F.includes('dia') && !dia.value) || (F.includes('hora') && !hora.value) || (F.includes('pri') && b.p === null) || (F.includes('con') && !b.q.size); };
   const ok = boton('Seguir', 'm', () => {
     if (F.includes('dia')) { const [y, m, d] = dia.value.split('-').map(Number); dig.push('el ' + d + '/' + m + '/' + y); }
@@ -720,8 +720,9 @@ function faltaElegir() {
     if (b.r) dig.push('cada ' + b.r);
     mandar(dig.join(', '));
   });
-  dia.type = 'date'; dia.min = localDia(); dia.setAttribute('aria-label', 'Qué día'); hora.type = 'time'; hora.setAttribute('aria-label', 'A qué hora'); dia.oninput = hora.oninput = ver;
-  if (F.includes('dia')) junto.append(dia); if (F.includes('hora')) junto.append(hora); if (junto.childNodes.length) t.append(junto);
+  const con = (n, i) => el('label', 's', n, i);           // el iPhone no muestra nada en una hora vacía: arranca en las 9 (Pablo, 27/12/2026)
+  dia.min = localDia(); hora.type = 'time'; hora.value = '09:00'; hora.setAttribute('aria-label', 'A qué hora'); hora.oninput = hora.onchange = ver;
+  if (F.includes('dia')) junto.append(con('Qué día', caja.firstChild)); if (F.includes('hora')) junto.append(con('A qué hora', hora)); if (junto.childNodes.length) t.append(junto);
   if (F.includes('pri')) { const l = [1, 2, 3, 0].map(k => { const c = ficha(Isa.PUNTO[k] + (k ? ' ' + k : ' Sin prioridad'), false, () => { b.p = k; l.forEach(y => { y.classList.toggle('m', y === c); y.setAttribute('aria-pressed', String(y === c)); }); ver(); }); return c; }); t.append(el('div', 'g cuatro', ...l)); }
   if (F.includes('con')) t.append(eligeQuien(b.q, ver));
   if (!p.rep) { const s = el('select', '', ...['', 'semana', 'mes', 'año'].map(r => { const o = el('option', '', r ? '🔁 Se repite cada ' + r : 'Una sola vez'); o.value = r; return o; })); s.setAttribute('aria-label', 'Se repite'); s.onchange = () => { b.r = s.value; }; t.append(s); }

@@ -80,7 +80,7 @@ const Isa = (() => {
   const R_REP = /\s*🔁\s*cada (\d{1,2} )?(día|semana|mes|año|días|semanas|meses|años)\s*$/u, repDe = t => { const m = R_REP.exec(t || ''); return m ? (m[1] || '') + m[2] : ''; }, sinRep = t => (t || '').replace(R_REP, '');
   const R_UNA = /\b(?:una sola vez|una vez sola|solo (?:esta|esa|una) vez|no (?:se repit\w+|la repitas|lo repitas)|sin repetir)\b/;
   const conRep = (t, rep) => rep ? sinRep(t).slice(0, 130).trim() + ' 🔁 cada ' + rep : t;
-  const QUE_SE = '(?:(?:que |y )?se repita |(?:que |y )?se repite |repetil[oa] |de (?:forma|manera) recurrente |recurrente )?', U_REP = { dia: ['día', 'días'], semana: ['semana', 'semanas'], mes: ['mes', 'meses'], ano: ['año', 'años'] };
+  const QUE_SE = '(?:(?:y )?(?:que sea|hacel[oa]|ponel[oa]) recurrente (?:para |por )?|(?:que |y )?se repita |(?:que |y )?se repite |repetil[oa] |de (?:forma|manera) recurrente |recurrente )?', U_REP = { dia: ['día', 'días'], semana: ['semana', 'semanas'], mes: ['mes', 'meses'], ano: ['año', 'años'] };
   const repU = (k, u) => { u = u.replace(/^(dia|semana|mes|ano).*/, '$1'); if (u === 'dia' && k === 15) { k = 2; u = 'semana'; } return k > 1 ? k + ' ' + U_REP[u][1] : U_REP[u][0]; };
   /** «todos los lunes», «el 5 de cada mes», «todos los años»: {rep, n: el texto sin eso, con el mismo largo, otro: dijo más de un día, fin: dijo hasta cuándo}. null = una sola vez. */
   function cadaCuanto(n0) {
@@ -96,6 +96,7 @@ const Isa = (() => {
       [QUE_SE + '(?:de (?:forma|manera) )?(?:(diaria|semanal|mensual|anual)mente)', x => x[1]], [QUE_SE + 'de (?:forma|manera) (diaria|semanal|mensual|anual)', x => x[1]], ['(?:que |y )?se repita (diaria|semanal|mensual|anual)', x => x[1]]
     ]) while ((m = new RegExp('\\b' + r + '\\b').exec(n))) { const x = f(m); es({ diaria: 'día', semanal: 'semana', mensual: 'mes', anual: 'año' }[x] || x); pone(m.index, m[0].length); }
     if (!rep) return null;
+    while ((m = /(?:[,.]\s*)?\b(?:y |e )?(?:que )?(?:(?:hace|pone|deja|agenda|programa)(?:me)?l[oa]|quiero que sea|sea|es) (?:como |de (?:forma|manera) )?(?:recurrente|repetitiv[oa]|periodic[oa])(?: (?:para|por|en))?(?=[\s,.]|$)|\brecurrente(?: (?:para|por))?(?=[\s,.]|$)/.exec(n))) pone(m.index, m[0].length);      // «y hacelo recurrente para todos los años»
     if ((m = new RegExp('\\bhasta (?:el |la )?(?:(?:fin|fines|mediados|principios) de )?(?:\\d{1,2} de )?(?:' + F + '|ano|20\\d\\d|\\d{1,2}\\/\\d{1,2})(?: del? (?:20\\d\\d|ano que viene))?\\b').exec(n))) { fin = true; pone(m.index, m[0].length); }
     return { rep, n, otro, fin };
   }

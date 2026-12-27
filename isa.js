@@ -318,6 +318,9 @@ const Isa = (() => {
   const enLista = s => { const v = String(s || '').split(','); return Object.keys(GENTE).filter(k => v.includes(k)); }, quienes = x => enLista(x.con);
   const juntar = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1] : l[0] || '', nombrar = (s, pablo) => juntar(enLista(s).map(k => k === 'yo' && pablo ? 'Pablo' : GENTE[k]));
   const aCargo = s => ('a cargo de ' + nombrar(s)).replace('de el ', 'del ');
+  /** A quién se le puede asignar (Pablo, 27/12/2026). Los contadores y el Abogado hacen lo programado: una norma nueva la ven él y Claude. Daniela, cuando pueda hacer tareas sola. */
+  const ASIGNA = ['yo', 'jefe', 'vigia', 'claude'], asignables = s => enLista(s).filter(k => ASIGNA.includes(k)).join(',');
+  const noVa = s => { const q = enLista(s).filter(k => !ASIGNA.includes(k)); return !q.length ? '' : q.join() === 'daniela' ? 'A mí todavía no me podés asignar tareas: igual te las recuerdo' : ('A ' + nombrar(q.join(','))).replace('A el ', 'Al ').replace(' y el ', ' y al ') + ' no le' + (q.length > 1 ? 's' : '') + ' asigno tareas, porque ' + (q.length > 1 ? 'hacen' : 'hace') + ' lo que tiene' + (q.length > 1 ? 'n' : '') + ' programado. Si hay que cambiarle algo, lo ven vos y Claude'; };
   /** Los que ya contestaron. */
   const contestaron = x => !x.r ? [] : typeof x.r === 'string' ? enLista(x.r) : quienes(x).filter(k => AVATAR[k]);
   /** La están mirando otros y no vos: hasta que contesten, no te la pregunto. */
@@ -350,7 +353,10 @@ const Isa = (() => {
     ag.forEach(a => { if (!a.id || !l.some(x => x.id === a.id)) l.push({ id: a.id || 'cal' + a.ms, k: 'ag', t: a.titulo, ms: a.ms, a, sola: esSolo(a.titulo) || esVep(a.titulo) ? 1 : 0, fijo: !a.id }); });
     (datos.cola || []).forEach(c => {
       if (l.some(x => x.id === c.id)) return;
-      if (/^(?:PRESUPUESTO|ERRORES)\|/.test(c.t)) return;
+      if (/^NOVEDAD\|(?:si|esta)\|/.test(c.t)) {             // «me interesa»: ya se ve en el cuaderno, aunque la PC no lo haya tomado
+        const n = ((datos.equipo || {}).avisos || []).find(x => x.k === 'nov' && x.id === c.t.split('|')[2]); if (n) l.push({ id: c.id, k: 'nota', t: n.t, cr: hoyIso, con: n.con, c: n.c, d: n.de, u: n.u }); return;
+      }
+      if (/^(?:PRESUPUESTO|ERRORES|NOVEDAD)\|/.test(c.t)) return;
       if (!/^CUADERNO\|/.test(c.t)) { l.push({ id: c.id, k: 'nota', t: c.t, cr: hoyIso }); return; }
       const t = c.t.slice(9);
       if (/^notap?\|/.test(t)) { const p = t.split('|'), pri = p[0] === 'notap' ? +p.splice(1, 1)[0] : 0; l.push({ id: c.id, k: 'nota', p: pri, pd: hoyIso, cr: hoyIso, con: p[1], f: p[2], c: p[3], t: p.slice(4).join('|') }); return; }
@@ -358,7 +364,7 @@ const Isa = (() => {
         const [op, id, dato] = o.split('|'), x = l.find(y => y.id === id); if (!x) return;
         if (op === 'agenda') {                             // le pusiste día y hora: sigue en la lista, ahora como agendada
           const a = l.filter(y => y.k === 'ag' && !y.ag && !y.fijo && y.t.startsWith(x.t.replace(/\s*…$/, '').slice(0, 60))).pop();
-          if (a) { Object.assign(a, { cr: x.cr, p: x.p, pd: x.pd, con: x.con, r: x.r, d: x.d }); x.b = true; }
+          if (a) { Object.assign(a, { cr: x.cr, p: x.p, pd: x.pd, con: x.con, r: x.r, d: x.d, u: x.u }); x.b = true; }
         } else if (op === 'pri') { x.p = +dato || 0; x.pd = hoyIso; }
         else if (op === 'hecho' || op === 'si' || op === 'no') x.h = hoy;
         else if (op === 'borrar') x.b = true;
@@ -457,7 +463,10 @@ const Isa = (() => {
         }
         ops.push('dia|' + x.id + '|' + aIso(f)); atras.push('dia|' + x.id + '|' + (x.f || '')); dije.push('Pasé «' + n + '» para ' + cuandoEs(aIso(f), ahora) + fuera(f)); return;
       }
-      if (q === 'con') { const v = enLista((c.suma ? (x.con || '') + ',' : '') + c.con).join(','); ops.push('con|' + x.id + '|' + v); atras.push('con|' + x.id + '|' + (x.con || '')); dije.push(v ? '«' + n + '» queda ' + aCargo(v) : '«' + n + '» queda sin asignar'); return; }
+      if (q === 'con') {
+        const no = noVa(c.con), va = asignables(c.con); if (no) dije.push(no); if (!va) return;
+        const v = enLista((c.suma ? (x.con || '') + ',' : '') + va).join(','); ops.push('con|' + x.id + '|' + v); atras.push('con|' + x.id + '|' + (x.con || '')); dije.push(v ? '«' + n + '» queda ' + aCargo(v) : '«' + n + '» queda sin asignar'); return;
+      }
       ops.push(q + '|' + x.id); atras.push('abrir|' + x.id);
       dije.push(q === 'si' ? 'Anoté para implementar «' + n + '»' : q === 'no' ? 'Descarté «' + n + '»' : q === 'borrar' ? 'Saqué «' + n + '»' : 'Taché «' + n + '»');
     });
@@ -467,8 +476,9 @@ const Isa = (() => {
     return di('Un segundo…', falta.length ? { tipo: 'cuadia', ids: falta.map(x => x.id), pregunta: '¿Para qué día?' } : { tipo: 'mas' }, { accion: ops.length ? { f: 'pendiente', a: ['CUADERNO|' + ops.join('¦')] } : agenda.pop(), ademas: agenda, listo: txt, listoVoz: falta.length ? '¿Para qué día te lo agendo?' : 'Listo.', deshacer: conCal ? null : { ops: atras }, opciones: conCal ? null : ['Deshacer'], ...mas });
   }
   function anotarEn(o, datos, di) {
+    const no = noVa(o.con); o = { ...o, con: asignables(o.con) };
     const t = o.t.replace(/[|¦]/g, '/').slice(0, 480), c = o.cliente || '', cola = [...(o.p ? ['notap', o.p] : ['nota']), o.con || '', o.fecha ? aIso(o.fecha) : '', c, t].join('|');
-    return di('Un segundo…', { tipo: 'mas' }, { accion: { f: 'pendiente', a: ['CUADERNO|' + cola] }, listo: 'Anotado en el cuaderno: ' + t + (c ? ' (' + limpiar(c) + ')' : '') + (o.fecha ? ', para ' + cuandoEs(aIso(o.fecha), o.ahora) : '') + '.' + (o.p ? ' Prioridad ' + o.p + '.' : '') + (o.con ? ' Queda ' + aCargo(o.con) + '.' : ''), listoVoz: 'Anotado.', deshacer: { nota: t }, opciones: ['Deshacer'] });
+    return di('Un segundo…', { tipo: 'mas' }, { accion: { f: 'pendiente', a: ['CUADERNO|' + cola] }, listo: 'Anotado en el cuaderno: ' + t + (c ? ' (' + limpiar(c) + ')' : '') + (o.fecha ? ', para ' + cuandoEs(aIso(o.fecha), o.ahora) : '') + '.' + (o.p ? ' Prioridad ' + o.p + '.' : '') + (o.con ? ' Queda ' + aCargo(o.con) + '.' : '') + (no ? ' ' + no + '.' : ''), listoVoz: 'Anotado.', deshacer: { nota: t }, opciones: ['Deshacer'] });
   }
   function mostrar(datos, di, l, titulo, mas) {
     l = l || abiertas(datos);
@@ -1156,6 +1166,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conCliente(datos, p.titulo), ms] }, p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + '.' + ojo + ' ¿Sí?');
     }
   }
-  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

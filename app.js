@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.20.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.21.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -212,15 +212,50 @@ function pintar(d, estado, ya) {
 }
 // 📓 El cuaderno (Pablo, 25/12/2026). Tocás una anotación y elegís; en la charla salen con el número que podés decir.
 let abierta = '';
+/** 📰 Lo que vence pronto y puede tocar a un cliente: lo junta el Vigía y lo elige Daniela, que aprende de lo que le contestás (Pablo, 27/12/2026). Lo arma la PC: novedades_dia.py. */
+const VEO = 3, contestadas = new Map();
+/** Lo que le contestaste a cada una y la PC todavía no tomó: {id: 'si'|'no'|'ya'|'esta'|'bien'}. */
+function dichoNov(d) {
+  const r = {}; [...(d.cola || []).map(c => c.t).filter(t => /^NOVEDAD\|/.test(t)), ...contestadas.values()].forEach(t => { const [, op, ids] = t.split('|'); ids.split(',').forEach(i => { r[op === 'revisar' ? 'revisar' : i] = op === 'revisar' ? ids : op; }); });
+  return r;
+}
+function novedadesDia(d, l, cuando, may) {
+  const dicho = dichoNov(d), e = el('div', 's'), n = l.filter(x => x.k === 'nov' && !dicho[x.id]), mal = l.filter(x => x.k === 'novf'), g = l.find(x => x.k === 'novr') || { n: 0, tope: 30 };
+  const fuera = n.filter(x => x.fuera), van = n.filter(x => !x.fuera), solas = dicho.revisar ? dicho.revisar === 'no' : !!g.solas;
+  const manda = async (o, b, listo) => {
+    b.disabled = true; e.textContent = 'Un segundo…'; const t = 'NOVEDAD|' + o;
+    try { await llamar('pendiente', t); contestadas.set(o.split('|')[1], t); cartel(listo); if (pantalla !== 'inicio') return; pintar(memo.leer('datos'), '', true); if (/^(si|esta)\|/.test(o)) inicio(true); }
+    catch (y) { b.disabled = false; e.textContent = '⚠️ No se guardó: ' + y.message; }
+  };
+  const mini = (txt, o, listo) => { const b = boton(txt, 'mini', () => manda(o, b, listo)); b.className = 'mini'; return b; }, nota = x => { const a = enlace('📰 ' + x.s, x.u); a.className = 'mini'; a.setAttribute('aria-label', 'Leer la nota en ' + x.s); return a; };
+  const una = x => {
+    const para = (x.para || []).map(c => Isa.limpiar(c)).join(', ');
+    return el('div', 'av', el('b', '', '📅 ' + may(cuando(x.f).replace(/^el /, '')) + ' · ' + x.t), x.por || para ? el('div', 'pq', (para ? 'Puede tocar a ' + para + '. ' : '') + (x.por || '')) : x.d ? el('div', 's', x.d) : null, nota(x),
+      el('div', 'minis', mini('Me interesa', 'si|' + x.id, '✅ Te la dejé en el cuaderno.'), mini('No me interesa', 'no|' + x.id, '✅ Anotado: ese tema no te interesa.'), mini('Ya lo sé', 'ya|' + x.id, '✅ Listo, la saco. Te voy a seguir avisando de ese tema.')));
+  };
+  const pliega = (id, txt, ...h) => { const m = el('details', '', el('summary', 's', txt), ...h); m.open = abiertos.has(id); m.ontoggle = () => { if (m.open) abiertos.add(id); else abiertos.delete(id); }; return m; };
+  const r = [];
+  if (n.length) r.push(el('div', '', van.length ? n.some(x => x.ia) ? 'Hablé con el Vigía. De ' + n.length + (n.length === 1 ? ' novedad' : ' novedades') + ', ' + (van.length === 1 ? 'esta creo que te puede interesar:' : 'estas ' + van.length + ' creo que te pueden interesar:') : 'Hablé con el Vigía. No las pude filtrar, así que te muestro todas:' : 'Hablé con el Vigía y no hay nada que creo que te interese.'));
+  r.push(...van.slice(0, VEO).map(una)); if (van.length > VEO) r.push(pliega('novedades', 'Ver ' + (van.length - VEO) + ' más', ...van.slice(VEO).map(una)));
+  if (fuera.length) {
+    const mot = [...new Set(fuera.map(x => x.fuera))], h = mot.flatMap(m => [el('div', 'gr2', m + ' (' + fuera.filter(x => x.fuera === m).length + ')'), ...fuera.filter(x => x.fuera === m).map(x => el('div', 'av', el('div', '', x.t), x.por ? el('div', 's', x.por) : null, el('div', 'minis', nota(x), mini('Esta sí', 'esta|' + x.id, '✅ Te la dejé en el cuaderno, y la próxima lo tengo en cuenta.'))))]);
+    if (!solas) h.push(mini(fuera.length === 1 ? '✔ Está bien descartada' : '✔ Están bien descartadas', 'bien|' + fuera.map(x => x.id).join(','), '✅ Gracias, lo tengo en cuenta.'));
+    r.push(pliega('fuera', (solas ? 'Descarté ' : 'Descarté ' + (fuera.length === 1 ? 'una, fijate si está bien' : fuera.length + ', fijate si están bien')) + (solas ? fuera.length : ''), ...h));
+  }
+  if (g.n >= g.tope && !solas && !dicho.revisar) r.push(el('div', 'av', el('b', '', 'Llevo ' + g.n + ' bien descartadas seguidas. ¿Dejo de pedirte que las revises?'), el('div', 'minis', mini('Sí, dejá de pedirme', 'revisar|no', '✅ Listo. Igual las podés mirar.'), mini('No, seguí', 'revisar|si', '✅ Dale, te las sigo mostrando.'))));
+  r.push(e);
+  return r.concat(mal.map(x => el('div', 'av', el('b', '', '⚠️ El Vigía no pudo leer ' + x.t + (x.d ? ' desde el ' + Isa.ddmm(x.d) : '')), el('div', 's', 'Mirá vos los mails hasta que vuelva.'))));
+}
 /** ⏰ Lo que avisan los contadores: hay que empezar algo, o sale un mail y falta un archivo (Pablo, 26/12/2026). Lo arma la PC por adelantado: avisos_equipo.py. */
 function avisosEquipo(d) {
   const hoy = localDia(), hechas = new Set(Isa.cuaderno(d).filter(x => x.h).map(x => x.id)), l = ((d.equipo || {}).avisos || []).filter(x => x.v <= hoy && (x.k === 'empezar' ? !hechas.has(x.id) : x.f >= hoy));
   const man = new Date(); man.setDate(man.getDate() + 1); const manana = Isa.diaDe({ ms: man.getTime() }), cuando = f => f === hoy ? 'hoy' : f === manana ? 'mañana' : 'el ' + cuandoDia(f).replace(/[.,]/g, ''), may = t => t[0].toUpperCase() + t.slice(1);
   const viejo = (d.generado || '').slice(0, 10) < hoy ? el('div', 's', 'Según lo último que mandó la PC, el ' + Isa.ddmm(d.generado || hoy) + '.') : null;
-  return ['sueldos', 'impuestos', 'tiempo'].map(q => {
-    const suyos = l.filter(x => x.q === q); if (!suyos.length) return null;
-    const c = el('div', ''), t = el('div', 'c nov de', laCara(q), c), dias = [...new Set(suyos.map(x => x.f))];
-    if (q === 'tiempo') suyos.forEach(x => c.append(el('div', 'av', el('b', '', may(cuando(x.f)) + ' a las ' + parseInt(x.h, 10) + ' se arma el mail de ' + Isa.limpiar(x.c)), el('div', 's', x.t + '. ' + (x.n === 1 ? 'Falta: ' : 'Faltan ' + x.n + ': ') + x.l.join(', ') + (x.n > x.l.length ? ' y ' + (x.n - x.l.length) + ' más' : '') + '.'))));
+  return ['sueldos', 'impuestos', 'tiempo', 'vigia'].map(q => {
+    const suyos = l.filter(x => x.q === q), nov = q === 'vigia' ? novedadesDia(d, suyos, cuando, may) : null; if (!suyos.length || (nov && nov.length < 2)) return null;
+    const c = el('div', ''), t = el('div', 'c nov de' + (q === 'vigia' ? ' vg' : ''), laCara(q === 'vigia' ? 'daniela' : q), c), dias = [...new Set(suyos.map(x => x.f))];
+    if (q === 'vigia') c.append(...nov);
+    else if (q === 'tiempo') suyos.forEach(x => c.append(el('div', 'av', el('b', '', may(cuando(x.f)) + ' a las ' + parseInt(x.h, 10) + ' se arma el mail de ' + Isa.limpiar(x.c)), el('div', 's', x.t + '. ' + (x.n === 1 ? 'Falta: ' : 'Faltan ' + x.n + ': ') + x.l.join(', ') + (x.n > x.l.length ? ' y ' + (x.n - x.l.length) + ' más' : '') + '.'))));
     else {
       dias.forEach(f => { const s = suyos.filter(x => x.f === f), que = q === 'sueldos' ? 'los sueldos' : 'los impuestos'; c.append(el('div', 'av', el('b', '', f < hoy ? may(que) + ' eran para ' + cuando(f) + ' y no veo que hayas empezado' : may(cuando(f)) + ' hay que empezar con ' + que), el('div', 's', s.map(x => Isa.limpiar(x.c) + (q === 'impuestos' ? ' (' + x.t + ')' : '')).join(', ') + '.'))); });
       if (suyos.some(x => x.vg)) { const y = Isa.hace(d).find(z => z.u === '/#vigia'); c.append(el('div', 's mal', '⚠️ El Vigía todavía no corrió para esta liquidación.')); if (y && d.app) c.append(enlace('📰 Abrir el Vigía', d.app + y.u)); }
@@ -323,6 +358,7 @@ function anotacion(x, num, tras, donde) {
     abierto = true; abierta = yo; if (!tras) t.dataset.abierta = '1';
     const f = [];
     if (x.d) f.push(el('div', 's l det', x.d));
+    if (/^https:\/\//.test(x.u || '')) { const n = enlace('📰 Leer la nota', x.u); n.className = 'mini det'; f.push(n); }
     if (x.k === 'ag') f.push(...deAgenda(x, t, e, tras));
     else f.push(el('div', 'g det', ...(sug ? [boton('✔ Implementar', 'm', () => manda('si|' + x.id)), boton('✖ No me sirve', '', () => manda('no|' + x.id))] : [boton('✔ Ya la hice', 'm', () => manda('hecho|' + x.id)), boton('🗑️ Borrar', '', () => manda('borrar|' + x.id))])));
     if (!x.fijo) f.push(...arma(x, yo, guarda));
@@ -336,7 +372,7 @@ function anotacion(x, num, tras, donde) {
 const laCara = k => { const i = el('img', 'cara'); i.src = 'caras/' + (k === 'yo' ? 'pablo' : k) + '.svg'; i.alt = ''; return i; };
 /** Quién la hace: marcás uno o varios. */
 function eligeQuien(v, cambia) {
-  return el('div', 'g caras det', ...[['yo', 'Yo'], ['daniela', 'Daniela'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía'], ['sueldos', 'Cont. sueldos'], ['impuestos', 'Cont. impuestos'], ['tiempo', 'Cont. tiempo'], ['claude', 'Claude']].map(([k, n]) => {
+  return el('div', 'g caras det', ...[['yo', 'Yo'], ['daniela', 'Daniela'], ['jefe', 'Jefe'], ['diablo', 'Abogado'], ['vigia', 'Vigía'], ['sueldos', 'Cont. sueldos'], ['impuestos', 'Cont. impuestos'], ['tiempo', 'Cont. tiempo'], ['claude', 'Claude']].filter(([k]) => Isa.ASIGNA.includes(k) || v.has(k)).map(([k, n]) => {
     const b = ficha('', v.has(k), () => { if (!v.delete(k)) v.add(k); const si = v.has(k); b.classList.toggle('m', si); b.setAttribute('aria-pressed', String(si)); cambia(); });
     b.append(laCara(k), el('span', 's', n)); return b;
   }));

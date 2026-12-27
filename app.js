@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.21.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.21.2', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -108,6 +108,17 @@ function cambiar(ops, yo, id, ms, dicho, nuevo) {
   }).then(() => { if (pantalla === 'inicio' && !mias.some(y => !y.listo)) return inicio(true); });
   if (dicho) cartel(dicho);
   if (d && pantalla === 'inicio') pintar(memo.leer('datos'), '', true);
+}
+/** 📰 Lo que contestás de una novedad: se marca al instante y viaja en la misma fila que el cuaderno. Si no sale, vuelve como estaba y te lo dice. */
+function contestar(o, dicho) {
+  const [op, id] = o.split('|'), yo = 'nov' + (/^(bien|revisar)$/.test(op) ? '' : id), t = 'NOVEDAD|' + o, antes = contestadas.get(id), m = { id: 'mia' + (++nMia), t, listo: false };
+  mias.push(m); contestadas.set(id, t); delete fallos[yo]; cambia.delete(id); if (yo !== 'nov') quietas.add(id);
+  const d = memo.leer('datos'); memo.poner('datos', conMias(d));
+  fila = fila.then(() => llamar('pendiente', t)).then(() => { m.listo = true; }, x => {
+    mias = mias.filter(y => y !== m); if (contestadas.get(id) === t) { if (antes) contestadas.set(id, antes); else contestadas.delete(id); }
+    fallos[yo] = '⚠️ No se guardó: ' + x.message + '. Tocá de nuevo.'; const v = memo.leer('datos'); if (v) memo.poner('datos', conMias(v)); if (pantalla === 'inicio') pintar(memo.leer('datos'), '', true); cartel('⚠️ No se guardó lo que contestaste de una novedad.');
+  }).then(() => { if (pantalla === 'inicio' && !mias.some(y => !y.listo)) return inicio(true); });
+  cartel(dicho); if (pantalla === 'inicio') pintar(memo.leer('datos'), '', true);
 }
 /** Un cartelito abajo que se va solo. */
 function cartel(t) { document.querySelectorAll('.cartel').forEach(y => y.remove()); const c = el('div', 'cartel', t); c.setAttribute('role', 'status'); document.body.append(c); setTimeout(() => c.remove(), 5000); }
@@ -222,13 +233,9 @@ function dichoNov(d) {
 function novedadesDia(d, l, cuando, may) {
   const dicho = dichoNov(d), e = el('div', 's'), n = l.filter(x => x.k === 'nov' && (!dicho[x.id] || quietas.has(x.id))), mal = l.filter(x => x.k === 'novf'), g = l.find(x => x.k === 'novr') || { n: 0, tope: 30 };
   const fuera = n.filter(x => x.fuera), van = n.filter(x => !x.fuera), solas = dicho.revisar ? dicho.revisar === 'no' : !!g.solas;
-  const manda = async (o, b, listo) => {
-    b.disabled = true; e.textContent = 'Un segundo…'; const t = 'NOVEDAD|' + o;
-    try { await llamar('pendiente', t); contestadas.set(o.split('|')[1], t); if (!/^(bien|revisar)\|/.test(o)) quietas.add(o.split('|')[1]); cambia.delete(o.split('|')[1]); cartel(listo); if (pantalla !== 'inicio') return; pintar(memo.leer('datos'), '', true); if (/^(si|esta)\|/.test(o)) inicio(true); }
-    catch (y) { b.disabled = false; e.textContent = '⚠️ No se guardó: ' + y.message; }
-  };
-  const mini = (txt, o, listo) => { const b = boton(txt, 'mini', () => manda(o, b, listo)); b.className = 'mini'; return b; }, nota = x => { const a = enlace('📰 ' + x.s, x.u); a.className = 'mini'; a.setAttribute('aria-label', 'Leer la nota en ' + x.s); return a; };
-  const DIJO = { si: '✅ Está en el cuaderno', esta: '✅ Está en el cuaderno', no: '✅ No te interesa', ya: '✅ Ya lo sabías' }, res = (x, ...b) => { const y = dicho[x.id]; return el('div', 'minis', ...(y && !cambia.has(x.id) ? [el('div', 's dijo', DIJO[y] || '✅ Anotado'), ...(y === 'no' || y === 'ya' ? [boton('Cambiar', 'mini', () => { cambia.add(x.id); pintar(memo.leer('datos'), '', true); })] : [])] : b)); };
+  if (fallos.nov) e.append(el('span', 'mal', fallos.nov));
+  const mini = (txt, o, listo) => { const b = boton(txt, 'mini', () => contestar(o, listo)); b.className = 'mini'; return b; }, nota = x => { const a = enlace('📰 ' + x.s, x.u); a.className = 'mini'; a.setAttribute('aria-label', 'Leer la nota en ' + x.s); return a; };
+  const DIJO = { si: '✅ Está en el cuaderno', esta: '✅ Está en el cuaderno', no: '✅ No te interesa', ya: '✅ Ya lo sabías' }, res = (x, ...b) => { const y = dicho[x.id], va = mias.some(m => !m.listo && /^NOVEDAD\|(si|esta)\|/.test(m.t) && m.t.endsWith('|' + x.id)); return el('div', 'minis', fallos['nov' + x.id] ? el('div', 'mal w', fallos['nov' + x.id]) : null, ...(y && !cambia.has(x.id) ? [el('div', 's dijo', va ? '✅ Va al cuaderno…' : DIJO[y] || '✅ Anotado'), ...(y === 'no' || y === 'ya' ? [boton('Cambiar', 'mini', () => { cambia.add(x.id); pintar(memo.leer('datos'), '', true); })] : [])] : b)); };
   const una = x => {
     const para = (x.para || []).map(c => Isa.limpiar(c)).join(', ');
     return el('div', 'av', el('b', '', '📅 ' + may(cuando(x.f).replace(/^el /, '')) + ' · ' + x.t), x.por || para ? el('div', 'pq', (para ? 'Puede tocar a ' + para + '. ' : '') + (x.por || '')) : x.d ? el('div', 's', x.d) : null, nota(x),

@@ -353,6 +353,7 @@ const Isa = (() => {
     ag.forEach(a => { if (!a.id || !l.some(x => x.id === a.id)) l.push({ id: a.id || 'cal' + a.ms, k: 'ag', t: a.titulo, ms: a.ms, a, sola: esSolo(a.titulo) || esVep(a.titulo) ? 1 : 0, fijo: !a.id }); });
     (datos.cola || []).forEach(c => {
       if (l.some(x => x.id === c.id)) return;
+      if (/^mia/.test(c.id) && /^NOVEDAD\|/.test(c.t)) return;      // todavía viaja: entra cuando tiene su número de verdad, así lo podés asignar
       if (/^NOVEDAD\|(?:si|esta)\|/.test(c.t)) {             // «me interesa»: ya se ve en el cuaderno, aunque la PC no lo haya tomado
         const n = ((datos.equipo || {}).avisos || []).find(x => x.k === 'nov' && x.id === c.t.split('|')[2]); if (n) l.push({ id: c.id, k: 'nota', t: n.t, cr: hoyIso, con: n.con, c: n.c, d: n.de, u: n.u }); return;
       }

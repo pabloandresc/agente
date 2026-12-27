@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.22.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -356,7 +356,7 @@ function anotacion(x, num, tras, donde) {
   const enCal = d && !x.h && ((memo.leer('datos') || {}).cals || {})[x.k === 'cal' ? 'cal' : x.ms ? 'ag' : ''];      // en cuál de tus calendarios está
   const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' && !enCal ? 'Del calendario' : '', d ? (enCal ? '' : x.ms ? '🗓️ En tu calendario: ' : '📅 Para el ') + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') + (x.rep ? ' · 🔁 cada ' + x.rep : '') : p ? '' : 'Sin agendar'];
   const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, caras.length ? el('div', 'fila-caras' + (caras.length > 1 ? ' varias' : ''), ...caras.map(k => laCara(k))) : null,
-    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', enCal ? elCal(enCal, true) : null, cuandos.filter(Boolean).reverse().join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : p.tarde ? '' : 'ok'), (p.mal ? '⚠️ ' : p.tarde ? '🕐 ' : '✔ ') + p.t) : null)), e = el('div', 's');
+    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', enCal ? elCal(enCal, true) : null, cuandos.filter(Boolean).reverse().join(' · ')), d && d < localDia() ? el('div', 's ' + (p ? 'fuera' : 'mal'), '⚠️ ' + (p ? p.t : 'Ese día ya pasó') + '. Marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : p.falta ? 'falta' : 'ok'), (p.mal ? '⚠️ ' : p.falta ? '🕐 ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
   if (mias.some(m => (m.de === x.id || m.id + 'a' === x.id) && !m.listo)) e.textContent = 'Guardando…';
@@ -415,11 +415,11 @@ async function hacerNota(t, e, pedido, tras, antes) {
 let verPropuestas = false;
 /** Todo lo tuyo en una sola lista, por prioridad (Pablo, 26/12/2026). */
 function tarjetaCuaderno(d) {
-  const todas = Isa.abiertas(d), l = todas.filter(x => abierta === x.id || !Isa.repartida(x, new Date()) || (x.a && faltaLlave(x.a))), van = todas.length - l.length, sueltas = l.filter(x => x.k === 'sug' && !x.p), v = l.filter(x => !sueltas.includes(x)), pl = Isa.plazosDe(d), llave = l.filter(x => x.a && faltaLlave(x.a)).length, viejas = l.filter(x => x.a && x.a.atrasado).length, sin = Isa.sinDia(d, new Date()).length;
+  const todas = Isa.abiertas(d), l = todas.filter(x => abierta === x.id || !Isa.repartida(x, new Date()) || (x.a && faltaLlave(x.a))), van = todas.length - l.length, sueltas = l.filter(x => x.k === 'sug' && !x.p), v = l.filter(x => !sueltas.includes(x)), pl = Isa.plazosDe(d), pd = Isa.plazosDia(d), llave = l.filter(x => x.a && faltaLlave(x.a)).length, viejas = l.filter(x => x.a && x.a.atrasado).length, sin = Isa.sinDia(d, new Date()).length;
   const caja = el('div', 'c'), t = el('details', 'pliega', el('summary', '', el('b', '', '📓 El cuaderno'), el('span', 's', v.length + ' para mirar'),
     llave || viejas || sin ? el('div', 's mal', '⚠️ ' + [llave ? llave + ' con llave pendiente' : '', viejas ? viejas + (viejas === 1 ? ' atrasada' : ' atrasadas') : '', sin ? sin + ' sin agendar' : ''].filter(Boolean).join(' · ')) : null), l.length ? null : el('div', 's', van ? 'Está todo repartido.' : 'Sin nada anotado. Decime «tomá nota» y lo que sea.'));
-  if (v.length && !v.some(x => x.p)) t.append(el('div', 's l', 'Tocá cada una para ponerle prioridad: 🔴 1, hasta ' + pl[1] + ' días; 🟡 2, hasta ' + pl[2] + '; 🟢 3, hasta ' + pl[3] + '; ⚪ sin prioridad, sin plazo.'), el('div', 's l', 'Cuando tiene día y alguien a cargo, sale de acá.'));
-  [1, 2, 3, 0].forEach(k => { const g = v.filter(x => (x.p || 0) === k); if (g.length) t.append(...([el('div', 'gr', k ? Isa.PUNTO[k] + ' Prioridad ' + k + ' · hasta ' + pl[k] + ' días' : Isa.PUNTO[0] + ' Sin prioridad')]), ...g.map(x => anotacion(x))); });
+  if (v.length && !v.some(x => x.p)) t.append(el('div', 's l', 'Tocá cada una para ponerle prioridad. Sin día, el plazo es de 🔴 ' + pl[1] + ', 🟡 ' + pl[2] + ' o 🟢 ' + pl[3] + ' días. Con día, entra en plazo ' + pd[1] + ', ' + pd[2] + ' o ' + pd[3] + ' días antes.'), el('div', 's l', 'Cuando tiene día y alguien a cargo, sale de acá.'));
+  [1, 2, 3, 0].forEach(k => { const g = v.filter(x => (x.p || 0) === k); if (g.length) t.append(...([el('div', 'gr', k ? Isa.PUNTO[k] + ' Prioridad ' + k : Isa.PUNTO[0] + ' Sin prioridad')]), ...g.map(x => anotacion(x))); });
   if (sueltas.length) { t.append(boton(verPropuestas ? 'Ocultar lo que proponen' : '💡 Ver lo que proponen (' + sueltas.length + ')', '', () => { verPropuestas = !verPropuestas; pintar(memo.leer('datos') || d, '', true); })); if (verPropuestas) t.append(...sueltas.map(x => anotacion(x))); }
   if (van) t.append(el('div', 's l', '👥 ' + (van === 1 ? 'Otra ya está repartida' : 'Otras ' + van + ' ya están repartidas') + ', con su día y quién las hace: están en El equipo, en la ficha de cada uno.'));
   t.open = !memo.leer('cuadernoCerrado'); t.ontoggle = () => memo.poner('cuadernoCerrado', !t.open); caja.append(t);      // queda como lo dejaste, en este dispositivo
@@ -702,9 +702,30 @@ function globo(quien, txt, siNo, abrir, opciones, cara, deja) {
   if (abrir) globos.append(el('div', 'g', enlace(abrir.txt, abrir.url)));
   (cara || []).slice(0, 4).forEach(a => globos.append(el('div', 'g', cara.length > 1 ? el('span', 'w', a.titulo.replace(' · ', ' de ')) : null, botonCara(a, m => globo('isa', m), t => globo('isa', t, false, null, null, [a])))));
   if (opciones) globos.append(el('div', 'g', ...opciones.map(o => boton(o, '', () => mandar(o)))));
+  if (quien === 'isa' && !deja) { const f = faltaElegir(); if (f) globos.append(f); }
   while (globos.children.length > 200) globos.firstChild.remove();      // la charla entera (Pablo, 25/12/2026); se borra al empezar otra hablada o con 🗑️
   globos.scrollTop = globos.scrollHeight;
   return g;
+}
+/** Lo que falta para agendar, con botones: manda lo mismo que dirías (Pablo, 27/12/2026). */
+function faltaElegir() {
+  const e = charla.estado && charla.estado.espera; if (!e || e.tipo !== 'completar') return null;
+  const F = e.falta, p = e.pedido, b = { p: null, q: new Set(), r: '' }, t = el('div', 'g elige'), junto = el('div', 'g'), dia = el('input'), hora = el('input'), dig = [], h2 = n => String(n).padStart(2, '0');
+  const ver = () => { ok.disabled = (F.includes('dia') && !dia.value) || (F.includes('hora') && !hora.value) || (F.includes('pri') && b.p === null) || (F.includes('con') && !b.q.size); };
+  const ok = boton('Seguir', 'm', () => {
+    if (F.includes('dia')) { const [y, m, d] = dia.value.split('-').map(Number); dig.push('el ' + d + '/' + m + '/' + y); }
+    if (F.includes('hora')) { const [h, m] = hora.value.split(':').map(Number); dig.push('a las ' + h + ':' + h2(m) + (h < 12 ? h ? ' de la mañana' : '' : h === 12 ? ' del mediodía' : '')); }
+    if (F.includes('pri')) dig.push(b.p ? 'prioridad ' + b.p : 'sin prioridad');
+    if (F.includes('con')) { const l = [...b.q].filter(k => k !== 'yo').map(k => Isa.GENTE[k].replace(/^el /, '')); dig.push(!l.length ? 'a cargo mío' : ('a cargo de ' + l.concat(b.q.has('yo') ? 'yo' : []).join(' y ')).replace(/ de (Vig|Jefe)/, ' del $1')); }
+    if (b.r) dig.push('cada ' + b.r);
+    mandar(dig.join(', '));
+  });
+  dia.type = 'date'; dia.min = localDia(); dia.setAttribute('aria-label', 'Qué día'); hora.type = 'time'; hora.setAttribute('aria-label', 'A qué hora'); dia.oninput = hora.oninput = ver;
+  if (F.includes('dia')) junto.append(dia); if (F.includes('hora')) junto.append(hora); if (junto.childNodes.length) t.append(junto);
+  if (F.includes('pri')) { const l = [1, 2, 3, 0].map(k => { const c = ficha(Isa.PUNTO[k] + (k ? ' ' + k : ' Sin prioridad'), false, () => { b.p = k; l.forEach(y => { y.classList.toggle('m', y === c); y.setAttribute('aria-pressed', String(y === c)); }); ver(); }); return c; }); t.append(el('div', 'g cuatro', ...l)); }
+  if (F.includes('con')) t.append(eligeQuien(b.q, ver));
+  if (!p.rep) { const s = el('select', '', ...['', 'semana', 'mes', 'año'].map(r => { const o = el('option', '', r ? '🔁 Se repite cada ' + r : 'Una sola vez'); o.value = r; return o; })); s.setAttribute('aria-label', 'Se repite'); s.onchange = () => { b.r = s.value; }; t.append(s); }
+  t.append(ok); ver(); return t;
 }
 const conBotones = r => !r.fin && r.estado.espera && /^(confirmar|resumen)$/.test(r.estado.espera.tipo);
 
@@ -741,6 +762,8 @@ async function responder(txt, otras, oido) {
     const g = globo('isa', 'Un segundo…');
     try { for (const x of r.ademas || []) await llamar(x.f, ...x.a);      // primero el calendario: si falla, no se tacha
       await llamar(r.accion.f, ...r.accion.a);
+      try { for (const x of r.despues || []) await llamar(x.f, ...x.a); }      // prioridad y a cargo de quién: el evento ya está
+      catch (x) { r = { ...r, listo: r.listo + ' Pero no pude guardar la prioridad ni quién la hace: ponéselas en el cuaderno.', listoVoz: 'Quedó agendado, pero sin la prioridad ni quién la hace. Ponéselas en el cuaderno.' }; }
       if (/^PRENDER\|/.test(r.accion.a[0])) { memo.poner('prender', Number(r.accion.a[0].slice(8))); [90, 200, 370].forEach(s => setTimeout(() => { if (pantalla === 'inicio' && !charla.activa) inicio(); }, s * 1000)); }
       r = { ...r, decir: r.listo, voz: r.listoVoz }; charla.fresco = inicio();
       if (conCara() && typeof r.accion.a[r.accion.a.length - 1] === 'number') { await Promise.race([charla.fresco, espera(8000)]); const p = Isa.pideLlave(memo.leer('datos'), r.accion.a[r.accion.a.length - 1]); if (p) { r = { ...r, ...p }; charla.estado = r.estado; } } }

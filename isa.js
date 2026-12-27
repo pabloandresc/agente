@@ -1156,6 +1156,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conCliente(datos, p.titulo), ms] }, p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + '.' + ojo + ' ¿Sí?');
     }
   }
-  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, enLista, quienes, nombrar, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.18.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.19.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -91,15 +91,19 @@ let mias = [], fila = Promise.resolve(), nMia = 0;
 const fallos = {};
 const conMias = d => {
   d.cola = (d.cola || []).filter(c => !/^mia/.test(c.id)).concat(mias.filter(m => m.t).map(m => ({ id: m.id, t: m.t })));
-  mias.filter(m => m.ms).forEach(m => { const a = (d.agenda || []).find(y => y.id === m.de); if (a) { if (m.antes === undefined) m.antes = a.ms; a.ms = m.ms; a.atrasado = false; } });
+  d.agenda = (d.agenda || []).filter(a => !/^mia/.test(a.id)).concat(mias.filter(m => m.nuevo).map(m => ({ id: m.id + 'a', titulo: m.nuevo, ms: m.ms, atrasado: false })));
+  mias.filter(m => m.ms && !m.nuevo).forEach(m => { const a = (d.agenda || []).find(y => y.id === m.de); if (a) { if (m.antes === undefined) m.antes = a.ms; a.ms = m.ms; a.atrasado = false; } });
   return d;
 };
-/** ops: «pri|id|1¦dia|id|…¦con|id|…», todo en un solo envío. ms: nuevo horario de algo que ya está en tu calendario. */
-function cambiar(ops, yo, id, ms, dicho) {
-  const m = { id: 'mia' + (++nMia), de: id, t: ops ? 'CUADERNO|' + ops : '', ms, listo: false }; mias.push(m); delete fallos[yo];
+/** ops: «pri|id|1¦dia|id|…¦con|id|…», todo en un solo envío. ms: horario en tu calendario; nuevo: el título, si todavía no estaba. */
+function cambiar(ops, yo, id, ms, dicho, nuevo) {
+  const m = { id: 'mia' + (++nMia), de: id, t: ops ? 'CUADERNO|' + ops : '', ms, nuevo, listo: false }; mias.push(m); if (ms) vistas.clear(); delete fallos[yo];
   const d = memo.leer('datos'); if (d) memo.poner('datos', conMias(d));
-  fila = fila.then(async () => { if (m.ms) await llamar('mover', id, 'a', m.ms); if (m.t) await llamar('pendiente', m.t); }).then(() => { m.listo = true; }, x => {
-    mias = mias.filter(y => y !== m); fallos[yo] = '⚠️ No se guardó: ' + x.message; const v = memo.leer('datos');
+  fila = fila.then(async () => {
+    if (m.nuevo) { await llamar('agendar', m.nuevo, m.ms); m.hizo = true; } else if (m.ms) await llamar('mover', id, 'a', m.ms);
+    if (m.t) await llamar('pendiente', m.t).catch(x => { if (m.hizo) return llamar('pendiente', m.t); throw x; });      // ya está en el calendario: un intento más para no dejarla repetida
+  }).then(() => { m.listo = true; }, x => {
+    mias = mias.filter(y => y !== m); fallos[yo] = m.hizo ? '⚠️ Quedó en tu calendario, pero no la pude sacar de acá: ' + x.message + '. No la guardes de nuevo: borrala.' : '⚠️ No se guardó: ' + x.message; const v = memo.leer('datos');
     if (v) { const a = m.antes !== undefined && (v.agenda || []).find(y => y.id === id); if (a) a.ms = m.antes; memo.poner('datos', conMias(v)); }
   }).then(() => { if (pantalla === 'inicio' && !mias.some(y => !y.listo)) return inicio(true); });
   if (dicho) cartel(dicho);
@@ -186,7 +190,7 @@ function tarjetaReloj(d) {
 let dedo = false, ultimo = 0, luego = 0;
 ['pointerdown', 'pointerup', 'pointercancel'].forEach(n => addEventListener(n, () => { dedo = n === 'pointerdown'; ultimo = Date.now(); }, true));
 /** ¿Estás tocando la pantalla o eligiendo un día en el calendario? Entonces no se redibuja: se perdería el toque. */
-const ocupado = () => dedo && Date.now() - ultimo < 5000 || Date.now() - ultimo < 450 || (document.activeElement && document.activeElement.type === 'date' && cuerpo.contains(document.activeElement) && Date.now() - ultimo < 60000);
+const ocupado = () => dedo && Date.now() - ultimo < 5000 || Date.now() - ultimo < 450 || (document.activeElement && /^(?:date|time)$/.test(document.activeElement.type) && cuerpo.contains(document.activeElement) && Date.now() - ultimo < 60000);
 function pintar(d, estado, ya) {
   clearTimeout(luego);
   if (!ya && $('msj') && ocupado()) { luego = setTimeout(() => { if (pantalla === 'inicio') pintar(memo.leer('datos') || d, estado); }, 500); return; }
@@ -232,31 +236,59 @@ function eligeDia(v, cambia) {
   i.type = 'date'; i.value = v || ''; i.setAttribute('aria-label', 'Para qué día'); i.onchange = i.oninput = () => { ver(); cambia(i.value); }; ver();
   return el('div', 'g det', el('div', 'dia', i, n));
 }
+/** 🗓️ Tus calendarios, para elegir con lo que ya tenés a la vista (Pablo, 27/12/2026). Se le pregunta a Google al abrir la tarea; no queda guardado. */
+const vistas = new Map(), diaMas = (f, n) => { const y = f.split('-').map(Number), h = new Date(y[0], y[1] - 1, y[2] + n); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); }, msDe = (f, h) => { const y = f.split('-').map(Number), z = (h || '00:00').split(':').map(Number); return new Date(y[0], y[1] - 1, y[2], z[0], z[1]).getTime(); };
+const TIRA = 21, horaLocal = ms => { const h = new Date(ms); return String(h.getHours()).padStart(2, '0') + ':' + String(h.getMinutes()).padStart(2, '0'); };
+function miraCalendario(f) {
+  const hoy = localDia(), ini = f && (f < hoy || f >= diaMas(hoy, TIRA)) ? diaMas(f, -1) : hoy, fin = diaMas(ini, ini === hoy ? TIRA : 3), v = vistas.get(ini);
+  if (v && Date.now() - v.cuando < 180000) return v.p;
+  const p = llamar('ver', msDe(ini), msDe(fin)).then(l => { if (!Array.isArray(l)) throw new Error('Google no contestó bien'); return l; }); vistas.set(ini, { p, cuando: Date.now() }); p.catch(() => vistas.delete(ini));
+  return p;
+}
+const delDia = (l, f) => l.filter(e => e.d ? e.d <= f && f < e.h : e.i < msDe(diaMas(f, 1)) && e.f > msDe(f)).sort((a, b) => (a.i || 0) - (b.i || 0));
 /** Lo que elegiste y todavía no guardaste, por tarea: no se pierde si la pantalla se actualiza. */
 const borrador = new Map();
-/** Prioridad, día y quién, con un solo Guardar (Pablo, 27/12/2026): sin las tres cosas no deja, y dice cuál falta. «Sin prioridad» también vale. */
+/** Prioridad, día, hora y quién, con un solo Guardar (Pablo, 27/12/2026): si falta algo no deja, y dice qué. Lo tuyo va a tu calendario; lo de los demás, si lo tildás. */
 function arma(x, yo, guarda) {
-  const sug = x.k === 'sug', a = x.a, dia0 = Isa.diaDe(x) || '', q0 = Isa.quienes(x).join(), p0 = x.p ? x.p : dia0 && (q0 || x.sola) ? 0 : null, b = borrador.get(yo) || { p: p0, f: dia0, q: new Set(Isa.quienes(x)) }, f = [], falta = el('div', 's l det');
-  const conDia = x.k !== 'ag' || !!a, conQuien = !sug;
-  const ms = () => { const h = new Date(a.ms), y = b.f.split('-').map(Number); return new Date(y[0], y[1] - 1, y[2], h.getHours(), h.getMinutes()).getTime(); };
+  const sug = x.k === 'sug', a = x.a, dia0 = Isa.diaDe(x) || '', q0 = Isa.quienes(x).join(), p0 = x.p ? x.p : dia0 && (q0 || x.sola) ? 0 : null, hora0 = a ? horaLocal(a.ms) : horaLocal(Date.parse((dia0 || localDia()) + 'T09:00:00-03:00'));
+  const b = borrador.get(yo) || { p: p0, f: dia0, h: hora0, q: new Set(Isa.quienes(x)), cal: null }, f = [], falta = el('div', 's l det'), conDia = x.k !== 'ag' || !!a, conQuien = !sug;
+  const lista = () => Isa.enLista([...b.q].join(',')).join(), mio = () => b.q.has('yo') && x.k !== 'cal', alCal = () => !sug && (!!a || mio() || b.cal === true), ms = () => msDe(b.f, b.h);
   const g = boton('💾 Guardar', 'm', () => {
-    const q = Isa.enLista([...b.q].join(',')).join(), o = [], mueve = a && b.f !== dia0 ? ms() : 0;
+    const q = lista(), o = [], cal = alCal(), nuevo = cal && !a ? x.t.replace(/\s*…$/, '').slice(0, 140) + (x.c ? ' · ' + x.c : '') : '';
     if (b.p !== (x.p || 0)) o.push('pri|' + x.id + '|' + (b.p || ''));
-    if (!a && conDia && b.f !== dia0) o.push('dia|' + x.id + '|' + b.f);
+    if (!cal && conDia && b.f !== dia0) o.push('dia|' + x.id + '|' + b.f);
     if (conQuien && q !== q0) o.push('con|' + x.id + '|' + q);
-    borrador.delete(yo); guarda(o.join('¦'), mueve, '✅ Guardado: ' + cuandoDia(b.f) + (conQuien && q ? ', a cargo de ' + Isa.nombrar(q) : '') + '.');
-  }), ver = () => {
-    const q = Isa.enLista([...b.q].join(',')).join(), otro = b.p !== p0 || b.f !== dia0 || q !== q0, no = [];
-    if (otro) borrador.set(yo, b); else borrador.delete(yo);
-    if (b.p === null) no.push('la prioridad'); if (!b.f) no.push('el día'); if (conQuien && !q && !x.sola) no.push('quién la hace');
-    const ya = !no.length && (b.f < localDia() || (a && b.f !== dia0 && ms() <= Date.now()));
-    falta.textContent = no.length ? 'Para guardar falta: ' + no.join(', ').replace(/, ([^,]*)$/, ' y $1') + '.' : ya ? 'Ese día ya pasó: elegí otro.' : otro ? '' : 'Está todo guardado.';
+    if (nuevo) o.push('agenda|' + x.id);
+    borrador.delete(yo); guarda(o.join('¦'), nuevo || (a && ms() !== msDe(dia0, hora0)) ? ms() : 0, '✅ Guardado: ' + cuandoDia(b.f) + (cal ? ' a las ' + b.h : '') + (conQuien && q ? ', ' + Isa.aCargo(q) : '') + (nuevo ? '. Va a tu calendario.' : '.'), nuevo);
+  }), hora = el('input'), chk = el('input'), cajaChk = el('label', 'chk det', chk, el('span', '', x.k === 'cal' ? 'Ponerla también en el calendario de la app (ya está en Clientes Mios)' : 'Ponerla también en mi calendario')), tira = el('div', 'tira det'), deldia = el('div', 's l det'), dia = eligeDia(b.f, v => { b.f = v; ver(); });
+  hora.type = 'time'; hora.value = b.h; hora.setAttribute('aria-label', 'A qué hora'); hora.onchange = hora.oninput = () => { b.h = hora.value; ver(); };
+  chk.type = 'checkbox'; chk.checked = b.cal === true; chk.onchange = () => { b.cal = chk.checked; ver(); };
+  const pinta = async () => {
+    const f0 = b.f, hoy = localDia(); let l = null, l2 = null;
+    if (!tira.childNodes.length) deldia.textContent = 'Mirando tu calendario…';
+    try { l = await miraCalendario(); l2 = f0 && (f0 < hoy || f0 >= diaMas(hoy, TIRA)) ? await miraCalendario(f0) : l; } catch (e) { deldia.textContent = 'No pude mirar tu calendario: ' + e.message + '.'; return; }
+    if (b.f !== f0) return;                                // ya elegiste otro
+    const corre = tira.scrollLeft, nueva = !tira.childNodes.length; tira.replaceChildren(...Array.from({ length: TIRA }, (_, n) => { const k = diaMas(hoy, n), c = delDia(l, k).length, t = ficha(cuandoDia(k).replace(/[.,]/g, ''), k === b.f, () => { b.f = k; const i = dia.querySelector('input'); i.value = k; i.classList.remove('vacio'); dia.querySelector('.nada').hidden = true; ver(); }); t.append(el('span', 's', c ? c + (c === 1 ? ' cosa' : ' cosas') : 'libre')); return t; }));
+    tira.scrollLeft = corre; const s = tira.querySelector('.m'); if (nueva && s) tira.scrollLeft = s.offsetLeft - tira.offsetLeft - 60;
+    if (!f0) { deldia.textContent = 'Tocá un día para ver qué tenés.'; return; }
+    const de = delDia(l2, f0).filter(e => !(a && e.i === a.ms && e.t === a.titulo)), pisa = e => !e.d && alCal() && b.h && e.i < ms() + 1800000 && e.f > ms();
+    deldia.replaceChildren(el('div', '', de.length ? 'Ese día tenés:' : 'Ese día no tenés nada.'), ...de.map(e => el('div', pisa(e) ? 'mal' : '', (e.d ? '• ' : '• ' + horaLocal(e.i) + ' ') + e.t + (pisa(e) ? ' ← a esa hora' : ''))));
+  };
+  let visto = null;
+  const ver = () => {
+    const q = lista(), cal = alCal(), otro = b.p !== p0 || b.f !== dia0 || q !== q0 || (a && b.h !== hora0) || (cal && !a), no = [];
+    if (b.p !== p0 || b.f !== dia0 || q !== q0 || b.h !== hora0 || b.cal !== null) borrador.set(yo, b); else borrador.delete(yo);
+    if (b.p === null) no.push('la prioridad'); if (!b.f) no.push('el día'); if (cal && !b.h) no.push('la hora'); if (conQuien && !q && !x.sola) no.push('quién la hace');
+    const ya = !no.length && (b.f < localDia() || (cal && (!a || ms() !== msDe(dia0, hora0)) && ms() <= Date.now()));
+    falta.textContent = no.length ? 'Para guardar falta: ' + no.join(', ').replace(/, ([^,]*)$/, ' y $1') + '.' : ya ? (b.f < localDia() ? 'Ese día ya pasó: elegí otro.' : 'Esa hora ya pasó: elegí otra.') : otro ? '' : 'Está todo guardado.';
     falta.classList.toggle('mal', !!no.length || ya); g.disabled = !otro || !!no.length || ya;
+    hora.hidden = !cal; cajaChk.hidden = sug || !!a || mio();
+    const v = b.f + '|' + b.h + '|' + cal; if (conDia && v !== visto) { visto = v; pinta(); }
   };
   const pris = [[1, ' 1'], [2, ' 2'], [3, ' 3'], [0, ' Sin prioridad']].map(([k, n]) => { const t = ficha(Isa.PUNTO[k] + n, b.p === k, () => { b.p = k; pris.forEach(y => { const si = y === t; y.classList.toggle('m', si); y.setAttribute('aria-pressed', String(si)); }); ver(); }); return t; });
   f.push(el('div', 's l det', 'Prioridad'), el('div', 'g cuatro det', ...pris));
-  if (conDia) f.push(el('div', 's l det', a ? 'Para qué día, a la misma hora' : 'Para qué día'), eligeDia(b.f, v => { b.f = v; ver(); }));
   if (conQuien) f.push(el('div', 's l det', 'Quién la hace (puede ser más de uno)'), eligeQuien(b.q, ver));
+  if (conDia) { dia.append(hora); f.push(el('div', 's l det', 'Para cuándo'), tira, dia, deldia, cajaChk); }
   f.push(falta, el('div', 'g det', g)); ver();
   return f;
 }
@@ -265,17 +297,18 @@ function anotacion(x, num, tras, donde) {
   const yo = (donde || '') + x.id;
   const p = Isa.plazo(x, new Date()), d = Isa.diaDe(x), sug = x.k === 'sug', t = el('div', 'an' + (x.p ? ' p' + x.p : ''));
   const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? 'A cargo: ' + Isa.nombrar(x.con) + (x.r ? ' · ya contestó ' + Isa.nombrar(Isa.contestaron(x).join(',')) : '') : x.sola ? 'lo hago yo' : 'sin asignar', caras = sug ? [x.de] : Isa.quienes(x);
-  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? '📅 Agendada para el ' + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
+  const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? (x.ms ? '🗓️ En tu calendario: ' : '📅 Para el ') + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
   const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, caras.length ? el('div', 'fila-caras' + (caras.length > 1 ? ' varias' : ''), ...caras.map(k => laCara(k))) : null,
     el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : p.tarde ? '' : 'ok'), (p.mal ? '⚠️ ' : p.tarde ? '🕐 ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
-  if (mias.some(m => m.de === x.id && !m.listo)) e.textContent = 'Guardando…';
+  if (mias.some(m => (m.de === x.id || m.id + 'a' === x.id) && !m.listo)) e.textContent = 'Guardando…';
   if (fallos[yo]) { e.textContent = fallos[yo]; e.classList.add('mal'); }
-  const manda = op => { if (tras) return hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras); abierta = ''; borrador.delete(yo); cambiar(op, yo, x.id); }, guarda = async (ops, ms, dicho) => {
-    if (!tras) { abierta = ''; return cambiar(ops, yo, x.id, ms, dicho); }
-    if (ms) await hacerNota(t, e, ['mover', x.id, 'a', ms], tras); if (ops && !/^⚠️/.test(e.textContent)) await hacerNota(t, e, ['pendiente', 'CUADERNO|' + ops], tras);
+  const manda = op => { if (tras) return hacerNota(t, e, ['pendiente', 'CUADERNO|' + op], tras); abierta = ''; borrador.delete(yo); cambiar(op, yo, x.id); }, guarda = async (ops, ms, dicho, nuevo) => {
+    if (!tras) { abierta = ''; return cambiar(ops, yo, x.id, ms, dicho, nuevo); }
+    if (ms) await hacerNota(t, e, nuevo ? ['agendar', nuevo, ms] : ['mover', x.id, 'a', ms], tras); if (ops && !/^⚠️/.test(e.textContent)) await hacerNota(t, e, ['pendiente', 'CUADERNO|' + ops], tras);
   }, abrir = () => {
+    if (/^mia/.test(x.id)) return;                         // se está guardando: en un ratito se puede tocar
     t.querySelectorAll('.det').forEach(y => y.remove());
     if (abierto) { abierto = false; abierta = ''; borrador.delete(yo); delete t.dataset.abierta; asoma(); return; }
     abierto = true; abierta = yo; if (!tras) t.dataset.abierta = '1';

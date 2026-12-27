@@ -376,14 +376,14 @@ const Isa = (() => {
     if (!x.p || !x.tp) return null;
     const q = dias(deIso(x.tp), partes(ahora)), d = diaDe(x);
     if (!d) return { mal: true, t: 'Sin agendar: ' + (q < 0 ? 'el plazo venció el ' + ddmm(x.tp) : 'tenés plazo hasta el ' + ddmm(x.tp) + (q === 0 ? ', es hoy' : q === 1 ? ', es mañana' : ', quedan ' + q + ' días')) };
-    return d > x.tp ? { mal: true, t: 'Fuera de plazo: ' + (q < 0 ? 'venció' : 'vence') + ' el ' + ddmm(x.tp) } : { mal: false, t: 'En plazo, vence el ' + ddmm(x.tp) };
+    return d > x.tp ? { mal: false, tarde: true, t: 'El plazo de esa prioridad era hasta el ' + ddmm(x.tp) } : { mal: false, t: 'En plazo, vence el ' + ddmm(x.tp) };
   }
   /** Con prioridad y sin día: Daniela te pregunta cuándo. La 1, siempre; la 2 y la 3, cuando quedan pocos días. */
   const sinDia = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.p && !diaDe(x) && !esperando(x) && (x.p === 1 || (x.tp && dias(deIso(x.tp), partes(ahora)) <= 5)));
   const preguntaDia = (l, ahora) => 'Pablo, «' + nombreDe(l[0]) + '» tiene prioridad ' + l[0].p + ' y todavía no está agendado' + (l[0].tp ? dias(deIso(l[0].tp), partes(ahora)) < 0 ? '. El plazo venció el ' + ddmm(l[0].tp) : '. Hay plazo hasta el ' + ddmm(l[0].tp) : '') + '.' + (l.length > 1 ? ' Y tenés ' + (l.length - 1) + ' más así.' : '') + ' ¿Cuándo lo vas a hacer?';
   const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
   /** Lo que ya no hace falta mirar en el cuaderno: tiene quién lo hace y día (Pablo, 26/12/2026: «sin prioridad» también es una prioridad). Queda en la ficha de cada uno.
-      Vuelve a aparecer si está atrasado, si no llega con el plazo o si el avatar ya contestó. */
+      Vuelve a aparecer si está atrasado, o si el avatar ya contestó. Elegiste el día: que se pase del plazo no la retiene (Pablo, 27/12/2026). */
   const repartida = (x, ahora) => { const d = diaDe(x), p = plazo(x, ahora); return x.k !== 'sug' && !!d && !x.r && !(p && p.mal) && dias(deIso(d), partes(ahora)) >= 0 && !(x.a && x.a.atrasado) && !!(x.sola || x.con); };
   const porRepartir = (datos, ahora) => abiertas(datos).filter(x => !repartida(x, ahora));
   /** Los números de la última lista que te mostró; si no te mostró ninguna, el orden de siempre. */

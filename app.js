@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.17.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.17.2', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -96,8 +96,14 @@ function cambiar(op, yo) {
   fila = fila.then(() => llamar('pendiente', m.t)).then(() => { m.listo = true; }, x => {
     mias = mias.filter(y => y !== m); fallos[yo] = '⚠️ No se guardó: ' + x.message; const v = memo.leer('datos'); if (v) memo.poner('datos', conMias(v));
   }).then(() => { if (pantalla === 'inicio' && !mias.some(y => !y.listo)) return inicio(true); });
+  if (d && /^(?:dia|con)\|/.test(op) && abierta) {          // ya tiene día y quién la hace: sale sola, y te digo dónde quedó
+    const x = Isa.cuaderno(memo.leer('datos')).find(y => y.id === abierta);
+    if (x && Isa.repartida(x, new Date())) { abierta = ''; cartel('✅ Sale del cuaderno: ' + cuandoDia(Isa.diaDe(x)) + ', a cargo de ' + Isa.nombrar(x.con || 'daniela') + '.'); }
+  }
   if (d && pantalla === 'inicio') pintar(memo.leer('datos'), '', true);
 }
+/** Un cartelito abajo que se va solo. */
+function cartel(t) { document.querySelectorAll('.cartel').forEach(y => y.remove()); const c = el('div', 'cartel', t); c.setAttribute('role', 'status'); document.body.append(c); setTimeout(() => c.remove(), 5000); }
 async function inicio(callado) {
   pantalla = 'inicio';
   const viejo = memo.leer('datos'), mio = ++turno;
@@ -231,7 +237,7 @@ function anotacion(x, num, tras, donde) {
   const quien = sug ? 'lo propone ' + Isa.AVATAR[x.de] : x.con ? 'A cargo: ' + Isa.nombrar(x.con) + (x.r ? ' · ya contestó ' + Isa.nombrar(Isa.contestaron(x).join(',')) : '') : x.sola ? 'lo hago yo' : 'sin asignar', caras = sug ? [x.de] : Isa.quienes(x);
   const cuandos = [x.cr ? 'Creada el ' + Isa.ddmm(x.cr) : x.k === 'cal' ? 'Del calendario' : '', d ? '📅 Agendada para el ' + cuandoDia(d) + (x.ms ? ' a las ' + new Date(x.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '') : p ? '' : 'Sin agendar'];
   const cab = el('div', 'cab', num ? el('b', 'n', num + '.') : null, caras.length ? el('div', 'fila-caras' + (caras.length > 1 ? ' varias' : ''), ...caras.map(k => laCara(k))) : null,
-    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : 'ok'), (p.mal ? '⚠️ ' : '✔ ') + p.t) : null)), e = el('div', 's');
+    el('div', '', (x.p || !sug ? Isa.PUNTO[x.p || 0] + ' ' : '') + x.t, el('div', 's', [x.c, x.p || sug ? '' : 'sin prioridad', quien].filter(Boolean).join(' · ')), el('div', 's', cuandos.filter(Boolean).join(' · ')), d && d < localDia() ? el('div', 's mal', '⚠️ Ese día ya pasó: marcala como hecha o cambiale el día') : p ? el('div', 's ' + (p.mal ? 'mal' : p.tarde ? '' : 'ok'), (p.mal ? '⚠️ ' : p.tarde ? '🕐 ' : '✔ ') + p.t) : null)), e = el('div', 's');
   let abierto = false;
   const asoma = () => { if (x.a && (x.a.atrasado || faltaLlave(x.a))) deAgenda(x, t, e, tras).forEach(y => t.insertBefore(y, e)); };      // esto espera algo tuyo: los botones van a la vista
   if (mias.some(m => m.t.includes('|' + x.id) && !m.listo)) e.textContent = 'Guardando…';

@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.20.0', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.20.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -280,9 +280,8 @@ function arma(x, yo, guarda) {
     tira.scrollLeft = corre; const s = tira.querySelector('.m'); if (nueva && s) tira.scrollLeft = s.offsetLeft - tira.offsetLeft - 60;
     if (!f0) { deldia.textContent = 'Tocá un día para ver qué tenés.'; return; }
     const de = delDia(l2, f0).filter(e => !(a && e.i === a.ms && e.t === a.titulo)), pisa = e => !e.d && alCal() && b.h && e.i < ms() + 1800000 && e.f > ms();
-    deldia.replaceChildren(el('div', '', de.length ? 'Ese día tenés:' : 'Ese día no tenés nada.'), ...de.map(e => el('div', pisa(e) ? 'mal' : '', e.c ? elCal(e.c) : '• ', (e.d ? '' : horaLocal(e.i) + ' ') + e.t + (pisa(e) ? ' ← a esa hora' : ''))), ...referencia(de));
+    deldia.replaceChildren(el('div', '', de.length ? 'Ese día tenés:' : 'Ese día no tenés nada.'), ...de.map(e => el('div', pisa(e) ? 'mal' : '', e.c ? elCal(e.c) : '• ', (e.d ? '' : horaLocal(e.i) + ' ') + e.t + (pisa(e) ? ' ← a esa hora' : ''), e.c ? el('span', 'dequien', ' · ' + e.c[0]) : null)));
   };
-  const referencia = de => { const m = new Map(de.filter(e => e.c).map(e => [e.c.join('|'), e.c])); return m.size ? [el('div', 'refe', ...[...m.values()].map(c => elCal(c, true)))] : []; };
   let visto = null;
   const ver = () => {
     const q = lista(), cal = alCal(), otro = b.p !== p0 || b.f !== dia0 || q !== q0 || (a && b.h !== hora0) || (cal && !a), no = [];

@@ -284,20 +284,23 @@ const Isa = (() => {
   function clienteDicho(txt, datos) {
     const n = norm(txt), w = n.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean), l = datos.nombres || [];
     const igual = l.find(x => norm(x) === n.trim()); if (igual) return igual;
+    const pelado = x => norm(x).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).join(' '), entero = l.filter(x => pelado(x) && (' ' + w.join(' ') + ' ').includes(' ' + pelado(x) + ' ')).sort((a, b) => b.length - a.length)[0]; if (entero) return entero;
     const puntos = l.map(x => norm(x).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(p => p.length > 3).reduce((s, p) => s + (w.includes(p) ? 2 : w.some((y, i) => (y.length > 3 && parecidas(y, p)) || (w[i + 1] && y.length > 1 && w[i + 1].length > 2 && parecidas(y + w[i + 1], p))) ? 1 : 0), 0));
     const max = Math.max(0, ...puntos);
-    if (max) return puntos.filter(p => p === max).length === 1 ? l[puntos.indexOf(max)] : '';
-    return /\b(?:la app|aplicacion|los robots|programa|estudio|sin cliente|ningun cliente|mis cosas|lo mio)\b/.test(n) ? SIN_CLIENTE : '';
+    return max && puntos.filter(p => p === max).length === 1 ? l[puntos.indexOf(max)] : '';
   }
   const LARGO = 180;                                         // más de tres horas seguidas: seguro que se olvidó de cortarlo
   const PARA = /^\s*(?:(?:ya|listo|bueno|ok|dale|daniela)[ ,]+)*(?:termine|termino|terminado|pare|paro|corta(?:lo|me)?|para(?:lo)?|frena(?:lo)?|deje)\b/;
   const ARRANCA = /\b(?:arranco|arranque|arrancamos|empiezo|empece|empezamos|comienzo|comence|me pongo|estoy trabajando|sigo|contame el tiempo|conta(?:me)? el tiempo|pone(?:me)? el (?:reloj|cronometro))\b/;
   const SUMA = /\b(?:anota\w*|suma\w*|carga\w*|pone\w*|trabaje|estuve|dedique|me llevo|le dedique|agrega\w*)\b/;
   /** ⏱️ null = no habla del tiempo. */
-  function tiempoDe(orig, e, datos, ahora, di, ia) {
+  function tiempoDe(orig, e, d0, ahora, di, ia) {
+    const datos = { ...d0, nombres: d0.tiempos || d0.nombres };      // también los que no tienen carpeta (Pablo, 28/12/2026)
     const n = norm(orig), reloj = datos.reloj, sigue = { tipo: 'mas' }, min = ia ? ia.minutos || null : minutosDichos(n), nombro = (ia && ia.cliente && clienteDicho(ia.cliente, datos)) || clienteDicho(n, datos);
     const pide = ia ? ia.accion : '', ok = (decir, voz, mas, esp) => di(decir, esp === undefined ? sigue : esp, { tiempo: true, voz, ...mas });
-    const opciones = [...(datos.nombres || []), SIN_CLIENTE], de = c => c === SIN_CLIENTE ? 'tareas sin cliente' : c;
+    const opciones = [...(datos.nombres || []), 'Otro cliente'], de = c => c === SIN_CLIENTE ? 'tareas sin cliente' : c;
+    // «Sin cliente» no se cuenta: si nombra la app o algo suyo, le pregunto de quién es
+    const otro = /\b(?:otro|nuevo) cliente\b|\bcliente nuevo\b/.test(n) || !!(ia && norm(ia.cliente || '') === 'otro cliente'), nadie = !nombro && /\b(?:la app|aplicacion|los robots|programa|estudio|sin cliente|ningun cliente|mis cosas|lo mio)\b/.test(n);
     const anoto = (c, m, desde, mas) => ok('⏱️ Anotado: ' + cuantoDicho(m) + ' con ' + de(c) + '.', 'Listo, lo anoté para ' + M(de(c)) + '.', { anotar: [c, desde || 0, m], ...mas });
     const cerrado = () => { const m = Math.round((ahora.getTime() - reloj.ms) / 60000); return m > 0 && m <= LARGO ? m : 0; };
     const arranco = c => {
@@ -313,12 +316,21 @@ const Isa = (() => {
       if (/^\s*(?:si+|dale|todo|claro)\b/.test(n)) return anoto(reloj.cliente, e.min, reloj.ms, { reloj: null });
       if (/^\s*no+\b/.test(n)) return ok('¿Cuántos minutos fueron?', '¿Cuántos minutos fueron?', null, e);
     }
+    if (e && e.tipo === 'tiempo' && e.nuevo) {
+      if (/^\s*(?:no+|nada|dejalo|cancela\w*)\s*$/.test(n)) return ok('Listo, no anoto nada.', 'Listo, no hago nada.');
+      let c = [].concat(orig).join(' ').replace(/^\s*(?:hola |ok )?daniela\b[\s,.]*|[\s,]*\bdaniela[.\s]*$/gi, '').replace(/^\s*(?:se llama|es|para|con)\s+/i, '').replace(/\s+/g, ' ').trim(); if (c.indexOf('.') === c.length - 1) c = c.slice(0, -1);      // el punto que pone el dictado, no el de S.R.L.
+      c = (datos.nombres || []).find(x => norm(x) === norm(c)) || (c === c.toLowerCase() ? c.replace(/(^| )(\p{L})/gu, (z, a, b) => a + b.toUpperCase()) : c);
+      if (c.length < 3 || c.length > 40 || /[^\p{L}\p{N} .,&'’()-]/u.test(c) || /^(?:otro|sin) cliente$/.test(norm(c))) return comoSeLlama(e.min, e.arranca);
+      return e.arranca ? arranco(c) : e.min ? anoto(c, e.min) : cuanto(c);
+    }
     if (e && e.tipo === 'tiempo') {
+      if (otro) return comoSeLlama(min || e.min, e.arranca);
       const c = nombro || e.cliente, m = min || e.min;
       if (nombro || min) return e.arranca ? arranco(c) : !c ? cual(m) : m ? anoto(c, m) : cuanto(c);
       if (/^\s*(?:no+|nada|dejalo|cancela\w*)\b/.test(n)) return ok('Listo, no anoto nada.', 'Listo, no hago nada.');
     }
     function cual(m, arranca) { return ok('¿Con qué cliente?', '¿Con qué cliente?', { opciones }, { tipo: 'tiempo', pregunta: '¿Con qué cliente?', min: m || 0, arranca: !!arranca }); }
+    function comoSeLlama(m, arranca) { return ok('¿Cómo se llama el cliente?', '¿Cómo se llama el cliente?', null, { tipo: 'tiempo', pregunta: '¿Cómo se llama el cliente?', min: m || 0, arranca: !!arranca, nuevo: true }); }
     function cuanto(c) { return ok('¿Cuántos minutos fueron con ' + de(c) + '?', '¿Cuántos minutos fueron?', null, { tipo: 'tiempo', pregunta: '¿Cuántos minutos fueron?', cliente: c }); }
     if (/\bcuanto (?:tiempo )?(?:llevo|llevamos|va|voy|hace que (?:estoy|arranque|empece))\b/.test(n) && (reloj || /\btiempo\b/.test(n)))
       return reloj ? ok('Llevás ' + cuantoDicho(Math.max(0, Math.round((ahora.getTime() - reloj.ms) / 60000))) + ' con ' + de(reloj.cliente) + '.', 'Te lo dejo en pantalla.') : ok('No tengo ningún reloj andando. Lo que ya anotaste está en la app de la PC, en Valor hora.', 'No tengo ningún reloj andando.');
@@ -328,9 +340,9 @@ const Isa = (() => {
       return m > LARGO ? largo() : m < 1 ? ok('No llegó al minuto, así que no lo anoto.', 'Listo, no lo cuento.', { reloj: null }) : anoto(reloj.cliente, m, reloj.ms, { reloj: null });
     }
     if (pide === 'parar_reloj') return ok('No tengo ningún reloj andando. Si querés, decime cuántos minutos fueron y con quién.', 'No tengo ningún reloj andando.');
-    if (pide === 'anotar_tiempo' || (!pide && min && nombro && SUMA.test(n) && !/\b(?:en|dentro de|cada) \d+ (?:min|hora)|\b(?:antes|despues|llam\w+)\b/.test(n) && !/\b(?:recorda|agenda)\w*/.test(n)))
-      return !nombro ? cual(min) : !min ? cuanto(nombro) : min > 720 ? ok('Eso son más de doce horas. ¿Cuántos minutos fueron?', '¿Cuántos minutos fueron?', null, { tipo: 'tiempo', pregunta: '¿Cuántos minutos fueron?', cliente: nombro }) : anoto(nombro, min);
-    if (pide === 'arrancar_reloj' || (!pide && ARRANCA.test(n) && (nombro || /\b(?:reloj|cronometro|el tiempo)\b/.test(n)) && !/\b(?:recorda|agenda)\w*|\bmanana\b/.test(n))) return nombro ? arranco(nombro) : cual(0, true);
+    if (pide === 'anotar_tiempo' || (!pide && min && (nombro || otro || nadie) && SUMA.test(n) && !/\b(?:en|dentro de|cada) \d+ (?:min|hora)|\b(?:antes|despues|llam\w+)\b/.test(n) && !/\b(?:recorda|agenda)\w*/.test(n)))
+      return otro ? comoSeLlama(min) : !nombro ? cual(min) : !min ? cuanto(nombro) : min > 720 ? ok('Eso son más de doce horas. ¿Cuántos minutos fueron?', '¿Cuántos minutos fueron?', null, { tipo: 'tiempo', pregunta: '¿Cuántos minutos fueron?', cliente: nombro }) : anoto(nombro, min);
+    if (pide === 'arrancar_reloj' || (!pide && ARRANCA.test(n) && (nombro || otro || nadie || /\b(?:reloj|cronometro|el tiempo)\b/.test(n)) && !/\b(?:recorda|agenda)\w*|\bmanana\b/.test(n))) return otro ? comoSeLlama(0, true) : nombro ? arranco(nombro) : cual(0, true);
     return null;
   }
 
@@ -813,7 +825,7 @@ const Isa = (() => {
     const di = (decir, espera, mas) => Object.assign({ decir, estado: { espera: espera || null } }, mas);
     const otra = decir => di(decir + ' ' + elegir(MAS, ahora), { tipo: 'mas' });
     const chau = () => di(elegir(CHAU, ahora), null, { fin: true });
-    const reloj = n.trim() || ia ? tiempoDe(ia ? texto : n, e, datos, ahora, di, ia) : null;
+    const reloj = n.trim() || ia ? tiempoDe(ia || (e && e.nuevo) ? texto : n, e, datos, ahora, di, ia) : null;
     if (reloj) return reloj;
     if (ia) return conIA(ia);
     const pg = n.trim() ? pideGasto(n) : null;

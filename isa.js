@@ -279,7 +279,7 @@ const Isa = (() => {
     return m ? +m[1] : null;
   }
   const cuantoDicho = m => m < 60 ? m + (m === 1 ? ' minuto' : ' minutos') : Math.floor(m / 60) + (m < 120 ? ' hora' : ' horas') + (m % 60 ? ' y ' + m % 60 + ' minutos' : '');
-  const ESTUDIO = 'Estudio (sin cliente)', LA_APP = 'La app';
+  const SIN_CLIENTE = 'Sin cliente';                          // el tiempo es de un cliente o no lo es (Pablo, 28/12/2026)
   /** ¿A qué cliente nombró? Uno solo, o '' si ninguno o si puede ser más de uno. */
   function clienteDicho(txt, datos) {
     const n = norm(txt), w = n.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean), l = datos.nombres || [];
@@ -287,7 +287,7 @@ const Isa = (() => {
     const puntos = l.map(x => norm(x).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(p => p.length > 3).reduce((s, p) => s + (w.includes(p) ? 2 : w.some((y, i) => (y.length > 3 && parecidas(y, p)) || (w[i + 1] && y.length > 1 && w[i + 1].length > 2 && parecidas(y + w[i + 1], p))) ? 1 : 0), 0));
     const max = Math.max(0, ...puntos);
     if (max) return puntos.filter(p => p === max).length === 1 ? l[puntos.indexOf(max)] : '';
-    return /\b(?:la app|aplicacion|los robots|programa)\b/.test(n) ? LA_APP : /\b(?:estudio|sin cliente|mis cosas|lo mio)\b/.test(n) ? ESTUDIO : '';
+    return /\b(?:la app|aplicacion|los robots|programa|estudio|sin cliente|ningun cliente|mis cosas|lo mio)\b/.test(n) ? SIN_CLIENTE : '';
   }
   const LARGO = 180;                                         // más de tres horas seguidas: seguro que se olvidó de cortarlo
   const PARA = /^\s*(?:(?:ya|listo|bueno|ok|dale|daniela)[ ,]+)*(?:termine|termino|terminado|pare|paro|corta(?:lo|me)?|para(?:lo)?|frena(?:lo)?|deje)\b/;
@@ -297,7 +297,7 @@ const Isa = (() => {
   function tiempoDe(orig, e, datos, ahora, di, ia) {
     const n = norm(orig), reloj = datos.reloj, sigue = { tipo: 'mas' }, min = ia ? ia.minutos || null : minutosDichos(n), nombro = (ia && ia.cliente && clienteDicho(ia.cliente, datos)) || clienteDicho(n, datos);
     const pide = ia ? ia.accion : '', ok = (decir, voz, mas, esp) => di(decir, esp === undefined ? sigue : esp, { tiempo: true, voz, ...mas });
-    const opciones = [...(datos.nombres || []), ESTUDIO, LA_APP], de = c => c === LA_APP ? 'la app' : c === ESTUDIO ? 'el estudio' : c;
+    const opciones = [...(datos.nombres || []), SIN_CLIENTE], de = c => c === SIN_CLIENTE ? 'tareas sin cliente' : c;
     const anoto = (c, m, desde, mas) => ok('⏱️ Anotado: ' + cuantoDicho(m) + ' con ' + de(c) + '.', 'Listo, lo anoté para ' + M(de(c)) + '.', { anotar: [c, desde || 0, m], ...mas });
     const cerrado = () => { const m = Math.round((ahora.getTime() - reloj.ms) / 60000); return m > 0 && m <= LARGO ? m : 0; };
     const arranco = c => {
@@ -1245,6 +1245,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + cada + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conRep(tit, p.rep), ms] }, p.rep ? 'Listo, ya está en tu calendario. Cuando la marques como hecha, te agendo la que sigue.' : p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + cada + '.' + ojo + ' ¿Sí?', !propia ? undefined : [{ f: 'pendiente', a: ['CUADERNO|' + (p.nota ? 'pri|' + p.nota + '|' + p.pri + '¦con|' + p.nota + '|' + p.con + '¦agenda|' + p.nota : 'nueva|' + p.pri + '|' + p.con + '|' + sinRep(conRep(tit, p.rep)).trim())] }]);
     }
   }
-  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, ESTUDIO, LA_APP, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

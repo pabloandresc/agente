@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.1', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.2', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -30,7 +30,7 @@ async function pedir(u, q) {
   return r.r;
 }
 function llamar(f, ...a) { const c = con(); return c ? pedir(c.u, { k: c.clave, f, a }) : Promise.reject(new Error('Este dispositivo no está conectado.')); }
-function desconectar() { ['conexion', 'datos', 'alta', 'charlaDia', 'reloj', 'quitadas', 'colaTiempo', 'uso', 'prender'].forEach(k => localStorage.removeItem(k)); Cara.olvidar(); caches.delete(CAJA_VOZ); fijas.cargando = fijas.indice = null; Object.keys(mios).forEach(k => delete mios[k]); arrancar(); }
+function desconectar() { ['conexion', 'datos', 'alta', 'charlaDia', 'reloj', 'quitadas', 'colaTiempo', 'ratosDichos', 'uso', 'prender'].forEach(k => localStorage.removeItem(k)); Cara.olvidar(); caches.delete(CAJA_VOZ); fijas.cargando = fijas.indice = null; Object.keys(mios).forEach(k => delete mios[k]); arrancar(); }
 
 // ---------------------------------------------------------------- conectar
 let pantalla = '', turno = 0;
@@ -144,8 +144,8 @@ const caja = () => { const v = el('div'); v.id = 'msj'; if (msj) v.append(msj); 
 
 // 📣 Los avisos ya leídos se deslizan y se van, en este dispositivo (Pablo, 25/12/2026). «¿Cómo salió…?» los sigue contando.
 function sinQuitadas(d) { const q = memo.leer('quitadas') || []; d.todas = d.todas || d.novedades || []; d.novedades = d.todas.filter(n => !q.includes(n.id)); return d; }
-function novedad(n) {
-  const suya = ['jefe', 'diablo', 'vigia'].includes(n.quien), t = el('div', 'c nov', el('span', '', (suya ? '' : '📣 ') + n.texto));      // lo del Jefe, el Vigía o el Abogado, con su cara
+function novedad(n, dentro) {
+  const suya = ['jefe', 'diablo', 'vigia'].includes(n.quien), t = el('div', 'c nov', el('div', '', el('span', '', (suya ? '' : '📣 ') + (dentro ? 'Hay tiempo de trabajo que no sé de qué cliente es.' : n.texto)), dentro));      // lo del Jefe, el Vigía o el Abogado, con su cara
   if (suya) { const i = el('img', 'cara'); i.src = 'caras/' + n.quien + '.svg'; i.alt = ''; t.classList.add('de'); t.prepend(i); }
   let x0 = 0, y0 = 0, dx = 0, va = null;
   const fuera = lado => {
@@ -194,8 +194,28 @@ function tarjetaReloj(d) {
   if (r) return el('div', 'c p', el('b', '', '⏱️ Contando con ' + r.cliente), el('div', 's', 'Desde las ' + new Date(r.ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' · ' + Isa.cuantoDicho(Math.max(0, Math.round((Date.now() - r.ms) / 60000)))),
     el('div', 'g', boton('✔ Terminé', 'm', () => mandar('terminé')), boton('✖ No contar', '', b => { if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro?'; return; } ponerReloj(null); pintar(memo.leer('datos') || d); })));
   if (!(d.nombres || []).length) return null;
-  const s = el('select'); [...d.nombres, Isa.ESTUDIO, Isa.LA_APP].forEach(x => s.append(new Option(x, x)));
+  const s = el('select'); [...d.nombres, Isa.SIN_CLIENTE].forEach(x => s.append(new Option(x, x)));
   return el('div', 'c', el('b', '', '⏱️ Mi tiempo'), el('div', 'g', s, boton('▶️ Arrancar', '', () => mandar('arranco con ' + s.value))));
+}
+
+/** ⏱️ Lo que midió la PC y no supo de qué cliente era: se elige acá (Pablo, 28/12/2026). Sale por la misma fila que el reloj, también sin internet. */
+function ratosSin(d) {
+  const dichos = memo.leer('ratosDichos') || {}, todos = (d.equipo || {}).ratos || [], para = (d.equipo || {}).para || d.nombres || [], l = todos.filter(r => !dichos[r[0]]);
+  if (!l.length || !para.length) return null;
+  const hora = ms => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }), dia = ms => new Date(ms).toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric' }).replace('.', '');
+  const una = r => {
+    const s = el('select'); s.setAttribute('aria-label', 'De quién es'); s.append(new Option('¿De quién?', '')); [...para, Isa.SIN_CLIENTE].forEach(x => s.append(new Option(x, x))); s.append(new Option('No era trabajo', '-'));
+    s.onchange = () => {
+      if (!s.value) return;
+      const vivos = {}, y = memo.leer('ratosDichos') || {}; todos.forEach(t => { if (y[t[0]]) vivos[t[0]] = 1; }); vivos[r[0]] = 1; memo.poner('ratosDichos', vivos);
+      memo.poner('colaTiempo', (memo.leer('colaTiempo') || []).concat('TIEMPO|de|' + r[0] + '|' + s.value)); mandarTiempos();
+      cartel(s.value === '-' ? '✅ Listo, no lo cuento.' : '✅ ' + Isa.cuantoDicho(r[4]) + ': ' + s.value + '.'); s.blur(); pintar(memo.leer('datos') || d, '', true);
+    };
+    return el('div', 'av', el('div', 'f', el('span', '', r[1][0].toUpperCase() + r[1].slice(1)), el('span', '', Isa.cuantoDicho(r[4]))), el('div', 's', dia(r[2]) + ', de ' + hora(r[2]) + ' a ' + hora(r[3])), s);
+  };
+  const m = el('details', 'mas', el('summary', 's', 'Elegir de quién son (' + Isa.cuantoDicho(l.reduce((t, r) => t + r[4], 0)) + ')'), ...l.map(una), el('div', 's', 'Lo que no elijas pasa solo a «Sin cliente» a la semana.'));
+  m.open = abiertos.has('ratos'); m.ontoggle = e => { e.stopPropagation(); if (m.open) abiertos.add('ratos'); else abiertos.delete('ratos'); };
+  return el('div', '', m);
 }
 
 let dedo = false, ultimo = 0, luego = 0;
@@ -210,7 +230,7 @@ function pintar(d, estado, ya) {
   const mira = () => { const y = cuerpo.querySelector('[data-abierta]'); return y ? y.getBoundingClientRect().top : null; }, antes = mira();
   const h = [caja()];
   if (estado) h.push(el('p', 's', estado));
-  (d.novedades || []).forEach(n => h.push(novedad(n)));
+  (d.novedades || []).forEach(n => { const t = /^tiempo-/.test(n.id), r = t ? ratosSin(d) : null; if (!t || r || !(d.equipo || {}).ratos) h.push(novedad(n, r)); });      // ya elegiste todos: el aviso se va
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
   const av = avisosEquipo(d);
   h.push(...av, ...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : av.length ? [] : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
@@ -902,13 +922,14 @@ function tareaFija(x) {
 function lasHoras(d) {
   const h = (d.equipo || {}).horas, us = n => 'US$ ' + (conComa(n) || '0,00'), f = par, r = memo.leer('reloj') ? null : tarjetaReloj(d);
   if (r) { r.className = 'an'; }
-  if (!h) return [r].filter(Boolean);
+  const sin = ratosSin(d); if (sin) sin.className = 'an';
+  if (!h) return [sin, r].filter(Boolean);
   const otras = h.otros.reduce((s, x) => s + x[1], 0), rep = h.act + h.pas, pc = n => Math.round(n / rep * 100) + ' %';
-  const det = el('details', 'mas', el('summary', 's', 'Ver por cliente'), ...h.cli.map(([n, m, u]) => f(n, (m ? hs(m) : 'sin medir') + (u ? ' · ' + us(u) : ''), ' s')), ...h.otros.map(([n, m]) => f(n, hs(m), ' s')));
+  const det = el('details', 'mas', el('summary', 's', 'Ver por cliente'), ...h.cli.map(([n, m, u]) => f(n, (m ? hs(m) : 'sin medir') + (u ? ' · ' + us(u) : ''), ' s')));
   det.open = abiertos.has('horas'); det.ontoggle = e => { e.stopPropagation(); if (det.open) abiertos.add('horas'); else abiertos.delete('horas'); };
-  return [el('div', 'an', el('b', '', '⏱️ ' + nombreMes(h.mes) + ', hasta ahora'), f('Mis horas', hs(h.min + otras)), f('Con clientes', h.min ? hs(h.min) : '0 min', ' s'), f('En la app y el estudio', hs(otras), ' s'), f('Los robots', hs(h.rob)), f('Ingreso total', us(h.usd)),
+  return [el('div', 'an', el('b', '', '⏱️ ' + nombreMes(h.mes) + ', hasta ahora'), f('Mis horas', hs(h.min + otras)), f('Con clientes', h.min ? hs(h.min) : '0 min', ' s'), f('Sin cliente', hs(otras), ' s'), f('Los robots', hs(h.rob)), f('Ingreso total', us(h.usd)),
     ...(h.rep && rep ? [f('Activo', us(h.act) + ' · ' + pc(h.act), ' s'), f('Pasivo', us(h.pas) + ' · ' + pc(h.pas) + ' (meta ' + h.meta + ' %)', ' s')] : [el('div', 's l', 'Activo y pasivo: todavía no lo puedo repartir, porque casi no hay horas medidas con clientes.')]),
-    h.rep && rep && h.usd - rep > 0.5 ? el('div', 's', 'Falta repartir ' + us(h.usd - rep) + ': son clientes sin horas medidas.') : null, h.prov ? el('div', 's', 'Los honorarios son provisorios: van los últimos que facturaste.') : null, h.prueba ? el('div', 's', 'Es un mes de prueba: cuenta de verdad desde el 01/' + h.desde.slice(5) + '.') : null, det), r].filter(Boolean);
+    h.rep && rep && h.usd - rep > 0.5 ? el('div', 's', 'Falta repartir ' + us(h.usd - rep) + ': son clientes sin horas medidas.') : null, h.prov ? el('div', 's', 'Los honorarios son provisorios: van los últimos que facturaste.') : null, h.prueba ? el('div', 's', 'Es un mes de prueba: cuenta de verdad desde el 01/' + h.desde.slice(5) + '.') : null, det), sin, r].filter(Boolean);
 }
 /** 👥 El equipo: qué tiene asignado cada uno y cuánto gasta (Pablo, 26/12/2026). Los nombres son los de Avatares/Equipo.json de la PC. */
 const EQUIPO = [['pablo', 'Pablo', 'CEO'], ['daniela', 'Daniela', 'Asistente personal'], ['jefe', 'Jefe de procesos', 'Mano derecha de Pablo'], ['diablo', 'Abogado del diablo', 'Busca errores antes de presentar'], ['vigia', 'Vigía', 'Te avisa si cambia una norma'], ['sueldos', 'Contador de sueldos', 'Empleado'], ['impuestos', 'Contador de impuestos', 'Empleado'], ['tiempo', 'Contador del tiempo', 'Empleado'], ['claude', 'Claude', 'Arma la app con vos']];

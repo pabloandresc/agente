@@ -34,7 +34,7 @@ ACCIONES
 - hora_argentina: qué hora es allá («allá» es Argentina). buen_momento_para_llamar.
 - dar_llave: quiere darte el permiso (llave, contraseña) para un robot. cambiar_clave: cambió o venció la clave de un portal. Nunca pidas ni repitas una clave.
 - prender_app: que prendas la app de la PC (o «los robots», «el gestor») porque no le abre o la apagó. Agendarlo o recordarlo es agendar.
-- arrancar_reloj: empieza a trabajar AHORA con un cliente y quiere que le cuentes el tiempo («arranco con Gasparini», «me pongo con lo de Echeverri»). Si te lo ordena a vos («arrancá con…», «empezá…»), es hacer_ahora. cliente es el nombre bien escrito de <clientes>, «la app» si está armando su programa, o «estudio» si es para él.
+- arrancar_reloj: empieza a trabajar AHORA con un cliente y quiere que le cuentes el tiempo («arranco con Gasparini», «me pongo con lo de Echeverri»). Si te lo ordena a vos («arrancá con…», «empezá…»), es hacer_ahora. cliente es el nombre bien escrito de <clientes>, o «sin cliente» si es para él o para su programa.
 - parar_reloj: hay un RELOJ andando y dice que terminó o que paró de trabajar («terminé», «listo, cortá», «hasta acá llegué»).
 - anotar_tiempo: cuánto tiempo YA trabajó con un cliente («anotale veinte minutos a Gasparini», «estuve una hora y media con Echeverri»). Completá cliente y minutos. En las demás acciones, los dos van null.
 - cancelar: dice que no, o que lo dejes. confirmar: dice que sí a lo que está en ESPERANDO, con cualquier palabra («meta nomás», «mandale», «va», «listo»), sin cambiar nada.

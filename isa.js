@@ -816,6 +816,13 @@ const Isa = (() => {
     return sale;
   }
 
+  /** La IA ayuda, pero no pisa un pedido claro: si las reglas ya armaron algo para agendar o hacer y ella solo charla, valen las reglas (Pablo, 29/12/2026). */
+  function mejor(regla, ia) {
+    if (!ia) return regla;
+    const e = regla.estado && regla.estado.espera, claro = !regla.nada && !regla.duda && (regla.accion || (e && e.pedido && /^(?:completar|confirmar)$/.test(e.tipo)) || (regla.abrir && /\/tarea\//.test(regla.abrir.url)));
+    return ia.charla && claro ? regla : ia;
+  }
+
   function leer(texto, estado, datos, ahora, ia) {
     const e = (estado && estado.espera) || null;
     let orig = String(texto || '').normalize('NFC').trim(), n = norm(orig);
@@ -827,10 +834,11 @@ const Isa = (() => {
     const chau = () => di(elegir(CHAU, ahora), null, { fin: true });
     const reloj = n.trim() || ia ? tiempoDe(ia || (e && e.nuevo) ? texto : n, e, datos, ahora, di, ia) : null;
     if (reloj) return reloj;
+    const sigue = r => r && r.pide ? preparar(r.pide) : r;      // antes de conIA, que lo usa: definido después, se caía y apagaba la IA un minuto (29/12/2026)
     if (ia) return conIA(ia);
     const pg = n.trim() ? pideGasto(n) : null;
     if (pg) return delGasto(pg, datos, ahora, di);
-    const sigue = r => r && r.pide ? preparar(r.pide) : r, armando = e && (e.tipo === 'completar' || (e.tipo === 'confirmar' && e.pedido && e.pedido.que === 'libre' && dijoReparto(n)));
+    const armando = e && (e.tipo === 'completar' || (e.tipo === 'confirmar' && e.pedido && e.pedido.que === 'libre' && dijoReparto(n)));
     const cua = n.trim() && !(armando && !R.anotar.test(n)) && !(e && e.tipo === 'dia' && /^\s*(?:para )?el (?:dia )?\d/.test(n) && tiempo(n, ahora).fecha) ? delCuaderno(n, orig, estado, datos, ahora, di) : null;
     if (cua) return sigue(cua);
     if (!n.trim()) return di('No te escuché bien. ¿Me lo repetís?', e);
@@ -1064,7 +1072,7 @@ const Isa = (() => {
           const x = (o.respuesta || '').slice(0, 400);       // la voz no la tiene grabada: la dice en pantalla. Y nunca puede contar algo que no hizo
           if (!x) return null;
           const cuenta = (datos.novedades || []).length > 0;      // «hice la planilla» vale solo si los robots hicieron algo
-          if (/^[¡\s]*(?:listo|anotad[oa]s?|agendad[oa]s?|hecho)(?![\p{L}])|(?:te|lo|la) dejo (?:todo )?(?:anotad|agendad)[oa]/iu.test(x) || /(?:^|[^\p{L}])(?<!\bno (?:te |lo |la |se )?)(?:agendé|anoté|marqué|moví|pasé|emití|generé|borré|presenté|pagué|cancelé|programé|guardé|mandé|envié|(?:lo|la|te lo) (?:agendo|anoto|paso|muevo))(?![\p{L}])/iu.test(x) && !/[¿?]|\bsi quer/i.test(x) || /\$\s?\d|\d\s*(?:pesos|dólares)/i.test(x) || !cuenta && /(?:^|[^\p{L}])hice(?![\p{L}])/iu.test(x)) return di('No te escuché bien. ¿Me lo repetís?', null);
+          if (/^[¡\s]*(?:listo|anotad[oa]s?|agendad[oa]s?|hecho)(?![\p{L}])|(?:te|lo|la) dejo (?:todo )?(?:anotad|agendad)[oa]/iu.test(x) || /(?:^|[^\p{L}])(?<!\bno (?:te |lo |la |se )?)(?:agendé|anoté|marqué|moví|pasé|emití|generé|borré|presenté|pagué|cancelé|programé|guardé|mandé|envié|(?:lo|la|te lo) (?:agendo|anoto|paso|muevo))(?![\p{L}])/iu.test(x) && !/[¿?]|\bsi quer/i.test(x) || /\$\s?\d|\d\s*(?:pesos|dólares)/i.test(x) || !cuenta && /(?:^|[^\p{L}])hice(?![\p{L}])/iu.test(x)) return di('Te escuché, pero no supe qué hacer con eso. ¿Querés que lo agende?', { tipo: 'quiso', texto: 'agendame ' + orig }, { voz: 'Te lo dejo en pantalla.', charla: true });      // dijo que hizo algo, y no es cierto
           return di(x, null, { voz: 'Te lo dejo en pantalla.', charla: true });
         }
       }
@@ -1257,6 +1265,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + cada + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conRep(tit, p.rep), ms] }, p.rep ? 'Listo, ya está en tu calendario. Cuando la marques como hecha, te agendo la que sigue.' : p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + cada + '.' + ojo + ' ¿Sí?', !propia ? undefined : [{ f: 'pendiente', a: ['CUADERNO|' + (p.nota ? 'pri|' + p.nota + '|' + p.pri + '¦con|' + p.nota + '|' + p.con + '¦agenda|' + p.nota : 'nueva|' + p.pri + '|' + p.con + '|' + sinRep(conRep(tit, p.rep)).trim())] }]);
     }
   }
-  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, mejor, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

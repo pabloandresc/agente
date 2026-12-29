@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.5', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.6', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -699,7 +699,7 @@ function sonar(blob) {
 }
 /** El iPhone solo deja sonar después de un toque: con este silencio queda habilitado para toda la charla. */
 let vieja = '';      // el audio anterior se suelta recién cuando hay otro: si no, el parlante queda apuntando a nada
-function habilitarParlante() { try { parlante.src = URL.createObjectURL(Voz.wav([{ b: new Uint8Array(200), p: '' }])); parlante.play().catch(() => {}); } catch (e) {} }
+function habilitarParlante() { try { parlante.src = URL.createObjectURL(Voz.wav([{ b: new Uint8Array(200), p: '' }])); parlante.play().catch(() => {}); if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {} }      // la voz propia también se habilita con el toque: la usa cebar()
 function callar() { parlante.pause(); if (window.speechSynthesis) speechSynthesis.cancel(); }
 let frase = null;                                            // guardada acá: si se pierde, el iPhone corta la voz
 function decirIphone(txt) {
@@ -713,15 +713,33 @@ function decirIphone(txt) {
     speechSynthesis.speak(frase);
   });
 }
-/** Escucha una frase. Nunca la corta: si el iPhone no avisa que terminó, deja de esperar y lo cuenta en «trabado». */
+/** iOS 27 (bugs.webkit.org 321436): después de un audio, el micrófono queda abierto pero sordo. Lo único que lo evita es que hable la voz
+ *  propia del iPhone justo antes de escuchar. Va a un volumen que no se oye: Pablo quiere escuchar solo a Daniela (29/12/2026). */
+function cebar() {
+  return new Promise(ok => {
+    if (!window.speechSynthesis) return ok('sin voz');
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    frase = new SpeechSynthesisUtterance('Te escucho.'); frase.lang = 'es-AR'; frase.volume = 0.01;
+    const reloj = setTimeout(() => { speechSynthesis.cancel(); ok('no avisó'); }, 4000);
+    frase.onend = () => { clearTimeout(reloj); ok('bien'); };
+    frase.onerror = x => { clearTimeout(reloj); ok('error ' + x.error); };
+    speechSynthesis.speak(frase);
+  });
+}
+/** Cómo le fue a cada escucha (sin lo que dijiste): para no arreglar el micrófono a ciegas. Se copia desde ⚙️. */
+const anotarMic = x => memo.poner('mic', (memo.leer('mic') || []).concat({ cuando: new Date().toISOString().slice(0, 19), v: VERSION, ...x }).slice(-30));
+/** Escucha una frase. No la corta mientras le llegue algo: si el iPhone no avisa que terminó, deja de esperar y lo cuenta en «trabado». */
 function escuchar(mostrar) {
   return new Promise(ok => {
     const r = new (window.SpeechRecognition || window.webkitSpeechRecognition)(), pasos = [];
     let oyo = '', otras = [], fallo = '';
-    const fin = trabado => { clearTimeout(reloj); ok({ oyo, otras, fallo, pasos, trabado }); }, reloj = setTimeout(() => { fin(!oyo); try { r.abort(); } catch (x) { /* ya estaba cortado */ } }, 25000);      // si algo oyó, vale: antes lo tiraba
+    const fin = trabado => { clearTimeout(reloj); clearTimeout(aviso); ok({ oyo, otras, fallo, pasos, trabado }); };
+    const corta = () => { fin(!oyo); try { r.abort(); } catch (x) { /* ya estaba cortado */ } };      // si algo oyó, vale
+    let reloj = setTimeout(corta, 20000), aviso = 0;         // 20 segundos sin novedades, no en total: cortarla la deja sorda
     r.lang = 'es-AR'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 5;
-    [['start', 'arrancó'], ['audiostart', 'micrófono abierto'], ['speechstart', 'oyó una voz']].forEach(([k, n]) => { r['on' + k] = () => { pasos.push(n); if (k === 'audiostart') mostrar('Hablá ahora…'); }; });
+    [['start', 'arrancó'], ['audiostart', 'micrófono abierto'], ['speechstart', 'oyó una voz']].forEach(([k, n]) => { r['on' + k] = () => { pasos.push(n); if (k === 'audiostart') { mostrar('Hablá ahora…'); aviso = setTimeout(() => { if (!oyo) mostrar('Hablá ahora… Si no aparece lo que decís, escribime acá abajo.'); }, 7000); } }; });
     r.onresult = x => {
+      clearTimeout(reloj); reloj = setTimeout(corta, 20000);
       const l = [...x.results], k = Math.max(1, ...l.map(y => y.length)); oyo = l.map(y => y[0].transcript).join('');
       otras = Array.from({ length: k }, (z, i) => l.map(y => (y[i] || y[0]).transcript).join(''));       // lo que dudó: si no entiende lo primero, Daniela prueba lo demás
       mostrar('… ' + oyo); };
@@ -733,10 +751,10 @@ function escuchar(mostrar) {
 const velocidad = () => Number((memo.leer('voz') || {}).ritmo2) || 1;
 
 const charla = { activa: false, cortar: false, estado: { espera: null }, tocar: null, tocado: null, fresco: null, ocupada: false, historia: [] };
-let globos, botonMic, botonBorrar;
+let globos, botonMic, botonBorrar, campo;
 function armarPanel() {
   const t = el('input'), form = el('form', 'fila'); globos = el('div', 'charla');
-  t.placeholder = 'O escribile acá…'; t.enterKeyHint = 'send'; t.autocomplete = 'off'; t.style.textAlign = 'left';
+  campo = t; t.placeholder = 'O escribile acá…'; t.enterKeyHint = 'send'; t.autocomplete = 'off'; t.style.textAlign = 'left';
   botonMic = boton('🎤 Hablar con Daniela', 'm', hablar);
   botonBorrar = boton('🗑️ Borrar la charla', '', () => { if (charla.activa || charla.ocupada) return; globos.replaceChildren(); charla.estado = { espera: null }; charla.historia = []; botonBorrar.hidden = true; });
   botonBorrar.hidden = true;
@@ -801,7 +819,7 @@ async function responder(txt, otras, oido) {
   d.conCara = conCara(); d.reloj = memo.leer('reloj'); d.tiempos = paraTiempo(d);
   const dicho = otras && otras.length ? otras : [txt];
   let r = Isa.entender(dicho, charla.estado, d, new Date(), oido);
-  if (!r.tiempo && !IA.alcanza(dicho, charla.estado)) r = await pensar(dicho, d, oido) || r;
+  if (!r.tiempo && !IA.alcanza(dicho, charla.estado)) r = Isa.mejor(r, await pensar(dicho, d, oido));
   charla.estado = r.estado;
   if (r.tiempo) {
     if (r.anotar) { recordarOtro(r.anotar[0]); anotarTiempo(...r.anotar); }
@@ -846,32 +864,39 @@ async function hablar() {
   const antes = memo.leer('contadas') || [];
   let r = Isa.empezar(new Date(), primera, memo.leer('datos'), antes); charla.estado = r.estado;
   if (r.cuenta) memo.poner('contadas', antes.concat(r.cuenta).slice(-120));
-  charla.fresco = inicio(); let t0 = Date.now();
+  charla.fresco = inicio(); let t0 = Date.now(), oye = null;
   try {
     for (;;) {
       globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara); listaCuaderno(r.lista);
+      if (oye) { await oye; oye = null; }                     // si tocaste un botón, la escucha tiene que terminar sola antes de hablar; la respuesta ya se ve
       if (!charla.tocado) await decir(r.voz || r.decir);
       contarUso(Date.now() - t0, r); t0 = Date.now();
       if (r.fin || (charla.cortar && !charla.tocado)) break;
-      let txt = charla.tocado, oye = null, otras = null, oido = false;
-      for (let vez = 1; !txt && vez <= 2; vez++) {            // si el iPhone se cuelga, prueba una vez más sola (25/12/2026)
-        await espera(400);
+      let txt = charla.tocado, otras = null, oido = false;
+      if (!txt) {
+        const cebo = await cebar(); await espera(400);
+        if (charla.tocado) txt = charla.tocado;               // tocó o escribió mientras tanto
+        else {
         const g = globoEscucha();
         oye = escuchar(x => { g.textContent = x; });
-        const o = await Promise.race([oye, new Promise(ok => { charla.tocar = () => ok(null); })]);
+        const t1 = Date.now(), o = await Promise.race([oye, new Promise(ok => { charla.tocar = () => ok(null); })]);
         charla.tocar = null; g.remove(); txt = charla.tocado;
         if (!txt && o) {
-          if (o.trabado && vez === 1 && !charla.cortar) continue;
-          if (o.trabado) { globo('isa', 'El iPhone dejó de escucharme. Cerrá la app, abrila de nuevo y seguimos.'); charla.cortar = true; break; }
+          anotarMic({ cebo, pasos: o.pasos.join(' → '), oyo: o.oyo.length, fallo: o.fallo, trabado: o.trabado, seg: Math.round((Date.now() - t1) / 1000) });
+          if (o.trabado) {                                    // probar otra vez no sirve: queda sordo hasta cerrar la app. Se sigue escribiendo, sin perder el hilo
+            charla.cortar = true;
+            globo('isa', 'El iPhone abrió el micrófono pero no me pasó tu voz: no es que no te entienda. Escribime, o dictame con el 🎤 del teclado, y seguimos desde acá. Para volver a hablar, cerrá la app del todo y abrila.');
+            globos.append(el('div', 'g', boton('⌨️ Escribir o dictar', 'm', () => campo.focus()))); globos.scrollTop = globos.scrollHeight; break;
+          }
           if (/not-allowed/.test(o.fallo)) { globo('isa', 'No tengo permiso para el micrófono. Se cambia en Ajustes → Daniela.'); charla.cortar = true; break; }
           if (!o.oyo) { globo('isa', 'No escuché nada, así que corto acá. Tocá 🎤 cuando quieras.'); charla.cortar = true; break; }
           txt = o.oyo; otras = o.otras; oido = true;
+        }
         }
       }
       if (!txt) break;                                        // ya le dijo por qué corta
       charla.tocado = null; globo('yo', txt);
       r = await responder(txt, otras, oido);
-      if (oye) await oye;                                     // si tocaste un botón, la escucha tiene que terminar sola antes de hablar
     }
   } finally { soltarUso(true); mandarTiempos(); charla.activa = false; charla.tocar = null; botonMic.textContent = '🎤 Hablar con Daniela'; botonBorrar.hidden = false; }
 }
@@ -1012,7 +1037,8 @@ function tarjetaVoz() {
   const probar = () => { if (!charla.activa) { habilitarParlante(); decir('Hola Pablo, soy Daniela. Mañana tenés las facturas a las nueve.'); } }, ver = () => { n.textContent = Number(s.value).toFixed(2).replace('.', ','); };
   ver(); s.oninput = ver; s.onchange = () => { memo.poner('voz', { ritmo2: s.value }); probar(); };
   return el('div', 'c', el('b', '', '🔊 Voz de Daniela'), el('div', 'g', el('span', '', 'Velocidad '), el('span', '', '🐢 ', s, ' 🐇 ', n), boton('🔊 Escucharla', 'w', probar)),
-    el('div', 's l', 'Se guarda sola y vale para este dispositivo. Un nombre o una tarea nueva los dice cuando tu PC se los grabó; hasta entonces dice «lo que ves en pantalla». Versión de la app: ' + VERSION));
+    el('div', 's l', 'Se guarda sola y vale para este dispositivo. Un nombre o una tarea nueva los dice cuando tu PC se los grabó; hasta entonces dice «lo que ves en pantalla». Versión de la app: ' + VERSION),
+    boton('📋 Copiar cómo viene el micrófono', '', async b => { try { await navigator.clipboard.writeText(JSON.stringify(memo.leer('mic') || [], null, 1)); b.textContent = '✅ Copiado: pegalo en el chat'; } catch (x) { b.textContent = '⚠️ No me dejó copiar'; } }));
 }
 
 $('menu').onclick = () => (pantalla === 'config' ? arrancar() : config());

@@ -242,7 +242,10 @@ const Isa = (() => {
   const parecidas = (a, b) => { const x = suena(a), y = suena(b), l = Math.min(x.length, y.length); return x === y || (l >= 4 && difiere(x, y) <= (l >= 8 ? 2 : 1)); };
   const DIAS_SUENAN = new Map([...SEMANA, 'mañana', 'hoy'].map(d => [suena(d), d]));
   /** «juebes» es jueves: un día mal escrito no puede terminar en otro día. */
-  const conDias = s => s.replace(/[\p{L}]+/gu, w => { const d = DIAS_SUENAN.get(suena(w)); return d && norm(d) !== norm(w) ? d : w; });
+  /** «El quince de junio», en letras: el micrófono a veces lo escribe así. */
+  const EN_LETRAS = 'x x dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve veinte veintiuno veintidos veintitres veinticuatro veinticinco veintiseis veintisiete veintiocho veintinueve treinta'.split(' ');
+  const conNumero = s => s.replace(/(^|\s)((?:el|d[ií]a)\s+)([a-záéíóú]+(?:\s+y\s+uno)?)(?=\s+de\s+(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic))/giu, (t, a, b, w) => { const k = /y\s+uno$/i.test(w) ? 31 : EN_LETRAS.indexOf(norm(w).trim()); return k > 1 ? a + b + k : t; });
+  const conDias = s => conNumero(s.replace(/[\p{L}]+/gu, w => { const d = DIAS_SUENAN.get(suena(w)); return d && norm(d) !== norm(w) ? d : w; }));
   const VERBOS = ['agendá', 'agendame', 'agendalo', 'agendar', 'programá', 'recordame', 'acordame', 'anotá', 'anotame', 'apuntá', 'apuntame', 'pasá', 'pasame', 'pasalo', 'pasala', 'pasalas', 'mové', 'movelo', 'movelas', 'cambiá', 'cambialo',
     'postergá', 'reprogramá', 'marcá', 'marcalo', 'emití', 'emitilas', 'hacelas', 'hacelo', 'ocupate', 'prendé', 'prendeme'].map(v => [v, suena(v)]);
   const HACE = /^(?:h?a[sz][ie]|aci|ace|haz|has|as|hacen|haces|hise|hazme|ase[rn]?)$/;      // «hacé las facturas» llega como «así la facturas»
@@ -728,12 +731,14 @@ const Isa = (() => {
   const VEP_OIDO = (t, oido) => t.replace(oido ? /(?<!\p{L})(?:v\.?i\.?p\.?|[bv]ips?|[bv]e[pbt]s?|vp|v\.p\.|[bv]e pe|ve ?pes?)(?!\p{L})/giu : /(?<!\p{L})vip(?!\p{L})/giu, 'VEP');
   /** La última lista numerada y lo último que se puede deshacer siguen valiendo mientras charlan. */
   const memoria = (r, e) => ({ lista: r.lista || (e && e.lista) || null, deshacer: r.deshacer !== undefined ? r.deshacer : (e && e.deshacer) || null });
+  /** Al terminar de agendar, en pantalla queda para cuándo es (Pablo, 29/12/2026). La voz sigue con lo que tiene grabado. */
+  const conCuando = (t, acc, ahora) => { const ms = acc && acc.a[acc.a.length - 1]; return typeof ms === 'number' ? t.replace(/ya (est[áa]n?) en tu calendario/, (x, y) => 'ya ' + y + ' en tu calendario para ' + diaDicho(ms, ahora) + ' a ' + horaDicha(ms)) : t; };
   /** Todo lo que se dice pasa por acá. «oido» = vino del micrófono: si no la nombró, puede estar hablando con otra persona. */
   function entender(texto, estado, datos, ahora, oido) {
     const l = [].concat(texto).map(x => VEP_OIDO(String(x || '').trim(), oido)).filter(Boolean), con = l.some(nombrada), antes = !!(estado && estado.nombrada);
     const r = oido ? conNombre(l, estado, datos, ahora, con, antes) : interpretar(l, estado, datos, ahora);
     const sale = { ...r, decir: sinM(r.decir), voz: r.voz || r.decir, estado: { ...r.estado, nombrada: antes || con || !!r.nombrada, ...memoria(r, estado) } };
-    if (r.listo) { sale.listo = sinM(r.listo); sale.listoVoz = r.listo; }
+    if (r.listo) { sale.listo = conCuando(sinM(r.listo), r.accion, ahora); sale.listoVoz = r.listo; }
     return sale;
   }
   /** ¿Está repitiendo lo mismo? Entonces me habla a mí. */
@@ -812,10 +817,16 @@ const Isa = (() => {
     const r = o.accion === 'no_es_para_mi' ? { decir: '¿Estás hablando con alguien más?', estado: { espera: { tipo: 'otro', texto: l, previa: (estado && estado.espera) || null } } } : leer(l[0] || '', estado, datos, ahora, o);
     if (!r) return null;
     const sale = { ...r, decir: sinM(r.decir), voz: r.voz || r.decir, estado: { ...r.estado, nombrada: o.accion !== 'no_es_para_mi', ...memoria(r, estado) } };
-    if (r.listo) { sale.listo = sinM(r.listo); sale.listoVoz = r.listo; }
+    if (r.listo) { sale.listo = conCuando(sinM(r.listo), r.accion, ahora); sale.listoVoz = r.listo; }
     return sale;
   }
 
+  /** ¿Nombró un día? Un mes, o «la semana que viene», no alcanza. */
+  function dijoDia(n) {
+    const x = n.replace(/\b(?:a|de|por|en) la manana\b/g, ' ');
+    return /\b(?:hoy|manana|ese dia|mismo dia|primero|ultimo dia|fin(?:es)? de (?:mes|ano)|principios? de)\b/.test(x) || new RegExp('\\b(?:' + SEM.join('|') + ')\\b').test(x) || /\b(?:dentro de|en) (?:un|una|unos|unas|\d+|[a-z]+) (?:dias?|semanas?|mes|meses|horas?|minutos?|rato)\b/.test(x)
+      || /\b\d{1,2}\s*(?:\/|-|de (?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic))/.test(x) || /\b(?:el|dia) (?:dia )?(?:\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veint\w+|treinta)\b/.test(x);
+  }
   /** La IA ayuda, pero no pisa un pedido claro: si las reglas ya armaron algo para agendar o hacer y ella solo charla, valen las reglas (Pablo, 29/12/2026). */
   function mejor(regla, ia) {
     if (!ia) return regla;
@@ -991,6 +1002,7 @@ const Isa = (() => {
       const libre = (rq ? sinCada(o.titulo || '') : o.titulo || '').replace(/[\s.,;:]+$/, '').slice(0, 150);
       if (rp) { const d = tiempo(rp.n, ahora); Object.assign(t, { rep: rp.rep, repOtro: rp.otro, repFin: rp.fin }); if (d.fecha) t.fecha = d.fecha; }      // cada cuánto y desde cuándo lo saca el programa
       if (t.fecha && dias(t.fecha, hoy) > 300 && !/\b(?:20\d\d|ano)\b/.test(n)) { const x = { ...t.fecha, a: t.fecha.a - 1 }; if (dias(x, hoy) >= 0) t.fecha = x; }      // se confundió de año
+      if (o.accion === 'agendar' && t.fecha && !rp && !dijoDia(n) && !(e && e.pedido && e.pedido.fecha && dias(e.pedido.fecha, t.fecha) === 0)) t.fecha = null;      // «en junio» no es un día: lo elegís vos (Pablo, 29/12/2026)
       const nombra = [...new Set(n.match(new RegExp('\\b(?:' + SEM.join('|') + ')\\b', 'g')) || [])];
       if (t.fecha && nombra.length === 1 && (new Date(Date.UTC(t.fecha.a, t.fecha.m, t.fecha.d)).getUTCDay() !== SEM.indexOf(nombra[0]) || !/\b(?:\d+|que viene|proxim\w+|siguiente|otro|semana|mes)\b/.test(n))) t.fecha = tiempo(n, ahora).fecha || t.fecha;      // dijiste jueves: tiene que ser jueves, y el primero que venga
       const en = /\b(?:dentro de|en) (\d+|[a-z]+) (dias?|semanas?)\b/.exec(n), k = en && (+en[1] || CUANTOS[en[1]]);      // los días los cuenta el programa
@@ -1223,10 +1235,11 @@ const Isa = (() => {
       if (propia) {
         if (!p.nota) { const k = s => norm(s).replace(/[^a-z0-9]+/g, ' ').trim(), l = abiertas(datos).filter(x => x.k === 'nota' && !diaDe(x) && k(x.t) === k(p.titulo)); if (l.length === 1) p = { ...p, nota: l[0].id, con: p.con || l[0].con, pri: p.pri === undefined && l[0].p ? String(l[0].p) : p.pri }; }      // ya estaba anotado: pasa de la lista a la agenda
         const no = noVa(p.con); p = { ...p, con: asignables(p.con || (p.tuyo ? 'yo' : '')) };
-        const f = [...(sinHora ? p.fecha ? ['hora'] : ['dia', 'hora'] : []), ...(p.pri === undefined || p.pri === null ? ['pri'] : []), ...(p.con ? [] : ['con'])];
+        const f = [...(p.fecha ? [] : ['dia']), ...(sinHora ? ['hora'] : []), ...(p.pri === undefined || p.pri === null ? ['pri'] : []), ...(p.con ? [] : ['con'])];
         if (f.length) {
-          const l = [f[0] === 'dia' ? 'para qué día y a qué hora es' : f[0] === 'hora' ? 'a qué hora' : '', f.includes('pri') ? 'qué prioridad le pongo' : '', f.includes('con') ? 'quién la hace' : ''].filter(Boolean), q = mayus(l[0]) + (l.length > 1 ? (l.length > 2 ? ', ' : ' y ') + l.slice(1).join(' y ') : ''), nota = no ? no + '. ' : '';
-          return di(nota + 'Para agendar ' + nombre + ': ¿' + q[0].toLowerCase() + q.slice(1) + '?', { tipo: 'completar', pregunta: '¿' + q + '?', falta: f, pedido: p }, { voz: nota + '¿' + q + '?' });
+          const l = [f[0] === 'dia' ? f[1] === 'hora' ? 'para qué día y a qué hora es' : 'para qué día es' : f[0] === 'hora' ? 'a qué hora' : '', f.includes('pri') ? 'qué prioridad le pongo' : '', f.includes('con') ? 'quién la hace' : ''].filter(Boolean), q = mayus(l[0]) + (l.length > 1 ? (l.length > 2 ? ', ' : ' y ') + l.slice(1).join(' y ') : ''), nota = no ? no + '. ' : '';
+          const soloDia = f[0] === 'dia' && f[1] !== 'hora', cuando = p.fecha ? ' ' + diaDicho(armar(p.fecha, 12, 0, false), ahora) : '';      // el día que entendí, a la vista
+          return di(nota + 'Para agendar ' + nombre + cuando + ': ¿' + q[0].toLowerCase() + q.slice(1) + '?', { tipo: 'completar', pregunta: '¿' + q + '?', falta: f, pedido: p }, { voz: nota + (soloDia ? '¿Para qué día te lo agendo?' : '¿' + q + '?') });
         }
       }
       if (robot && sinHora && !p.sinIdea) {                  // 🔌 si ese día la PC ya va a estar prendida, va a la misma hora; sin día, se lo propongo

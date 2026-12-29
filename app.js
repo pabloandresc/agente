@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.6', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.7', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -750,13 +750,13 @@ function escuchar(mostrar) {
 }
 const velocidad = () => Number((memo.leer('voz') || {}).ritmo2) || 1;
 
-const charla = { activa: false, cortar: false, estado: { espera: null }, tocar: null, tocado: null, fresco: null, ocupada: false, historia: [] };
+const charla = { activa: false, pausa: false, cortar: false, estado: { espera: null }, tocar: null, tocado: null, fresco: null, ocupada: false, historia: [] };
 let globos, botonMic, botonBorrar, campo;
 function armarPanel() {
   const t = el('input'), form = el('form', 'fila'); globos = el('div', 'charla');
   campo = t; t.placeholder = 'O escribile acá…'; t.enterKeyHint = 'send'; t.autocomplete = 'off'; t.style.textAlign = 'left';
   botonMic = boton('🎤 Hablar con Daniela', 'm', hablar);
-  botonBorrar = boton('🗑️ Borrar la charla', '', () => { if (charla.activa || charla.ocupada) return; globos.replaceChildren(); charla.estado = { espera: null }; charla.historia = []; botonBorrar.hidden = true; });
+  botonBorrar = boton('🗑️ Borrar la charla', '', () => { if (charla.activa || charla.ocupada) return; globos.replaceChildren(); charla.estado = { espera: null }; charla.historia = []; charla.pausa = false; botonBorrar.hidden = true; rotuloMic(); });
   botonBorrar.hidden = true;
   form.append(t, el('button', '', '➤'));
   form.onsubmit = ev => { ev.preventDefault(); const x = t.value.trim(); if (x) { t.value = ''; t.blur(); mandar(x); } };
@@ -851,27 +851,35 @@ async function mandar(txt) {
     globo('yo', txt);
     if (!charla.fresco) charla.fresco = inicio();
     const t0 = Date.now(), r = await responder(txt); contarUso(Date.now() - t0, r); globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara); listaCuaderno(r.lista);
-  } finally { charla.ocupada = false; botonBorrar.hidden = false; }
+  } finally { charla.ocupada = false; botonBorrar.hidden = false; rotuloMic(); }
 }
+/** Cuando te muestra algo para marcar deja de escuchar; si tocás 🎤, siguen con lo mismo (Pablo, 29/12/2026). */
+const enPausa = () => !!(charla.pausa && charla.estado && charla.estado.espera && charla.estado.espera.tipo !== 'mas');
+function rotuloMic() { if (!charla.activa) botonMic.textContent = enPausa() ? '🎤 Seguir hablando' : '🎤 Hablar con Daniela'; }
 /** Un toque y charlan: Daniela habla, escucha, contesta y vuelve a escuchar, hasta que te despedís o te quedás callado. */
 async function hablar() {
   if (charla.activa) { charla.cortar = true; botonMic.textContent = 'Termino cuando te quedes callado…'; return; }
   if (charla.ocupada) return;
   if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) { globo('isa', 'Este dispositivo no me deja usar el micrófono, pero me podés escribir.'); return; }
-  Object.assign(charla, { activa: true, cortar: false, tocado: null, estado: { espera: null }, historia: [] });
+  const sigue = enPausa();
+  Object.assign(charla, { activa: true, cortar: false, tocado: null, pausa: false }, sigue ? {} : { estado: { espera: null }, historia: [] });
   const hoy = new Date().toDateString(), primera = memo.leer('charlaDia') !== hoy;
-  memo.poner('charlaDia', hoy); habilitarParlante(); globos.replaceChildren(); botonMic.textContent = '⏹ Terminar la charla'; botonBorrar.hidden = true;
+  memo.poner('charlaDia', hoy); habilitarParlante(); if (!sigue) globos.replaceChildren(); botonMic.textContent = '⏹ Terminar la charla'; botonBorrar.hidden = true;
   const antes = memo.leer('contadas') || [];
-  let r = Isa.empezar(new Date(), primera, memo.leer('datos'), antes); charla.estado = r.estado;
-  if (r.cuenta) memo.poner('contadas', antes.concat(r.cuenta).slice(-120));
+  let r = sigue ? null : Isa.empezar(new Date(), primera, memo.leer('datos'), antes); if (r) charla.estado = r.estado;
+  if (r && r.cuenta) memo.poner('contadas', antes.concat(r.cuenta).slice(-120));
   charla.fresco = inicio(); let t0 = Date.now(), oye = null;
   try {
     for (;;) {
+      if (r) {
       globo('isa', r.decir, conBotones(r), r.abrir, r.opciones, r.cara); listaCuaderno(r.lista);
       if (oye) { await oye; oye = null; }                     // si tocaste un botón, la escucha tiene que terminar sola antes de hablar; la respuesta ya se ve
       if (!charla.tocado) await decir(r.voz || r.decir);
       contarUso(Date.now() - t0, r); t0 = Date.now();
       if (r.fin || (charla.cortar && !charla.tocado)) break;
+      if (r.estado && r.estado.espera && r.estado.espera.tipo === 'completar') charla.pausa = true;
+      if (charla.pausa && !charla.tocado) break;              // hay algo para marcar: el micrófono no se abre
+      }
       let txt = charla.tocado, otras = null, oido = false;
       if (!txt) {
         const cebo = await cebar(); await espera(400);
@@ -898,7 +906,7 @@ async function hablar() {
       charla.tocado = null; globo('yo', txt);
       r = await responder(txt, otras, oido);
     }
-  } finally { soltarUso(true); mandarTiempos(); charla.activa = false; charla.tocar = null; botonMic.textContent = '🎤 Hablar con Daniela'; botonBorrar.hidden = false; }
+  } finally { soltarUso(true); mandarTiempos(); charla.activa = false; charla.tocar = null; rotuloMic(); botonBorrar.hidden = false; }
 }
 function globoEscucha() { const g = el('div', 'globo yo oyendo', 'Hablá ahora…'); globos.append(g); globos.scrollTop = globos.scrollHeight; return g; }
 

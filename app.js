@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.8', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.9', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -310,8 +310,8 @@ function avisoArt(d) {
   const c = el('div', '');
   if (mirar.length) {
     const per = [...new Set(mirar.map(x => x.per))], resto = mirar.filter(x => x.falta.length);
-    c.append(el('div', 'av', el('b', '', 'Ya llegó el valor fijo de la A.R.T. de ' + per.join(' y ')), el('div', 's', 'Ya podés correr 🛡️ Alícuota A.R.T.: actualiza las dos cosas juntas. Falta: ' + mirar.map(x => Isa.limpiar(x.c)).join(', ') + '.'),
-      ...resto.map(x => el('div', 's mal', Isa.limpiar(x.c) + ': quedó sin cambiar en ' + x.falta.join(' y ') + '.')), d.app ? enlace('🛡️ Ir a Sueldos', d.app + '/menu/SUELDOS') : null));
+    c.append(el('div', 'av', el('b', '', 'Ya llegó el valor fijo de la A.R.T. de ' + per.join(' y ')), el('div', 's', 'Ya podés correr 🛡️ Alícuota A.R.T.: actualiza las dos cosas juntas.'),
+      ...resto.map(x => el('div', 's mal', Isa.limpiar(x.c) + ': quedó sin cambiar en ' + x.falta.join(' y ') + '.')), ...(d.app ? mirar.map(x => enlace('🛡️ ' + Isa.limpiar(x.c) + (per.length > 1 ? ' ' + x.per : ''), d.app + (x.u || '/menu/SUELDOS'))) : [el('div', 's', 'Falta: ' + mirar.map(x => Isa.limpiar(x.c)).join(', ') + '.')])));
   }
   cambio.forEach(x => {
     const ms = x.f ? Date.parse(x.f + 'T' + x.h + ':00-03:00') : 0, va = ms > Date.now(), cuando = va ? cuandoDia(Isa.diaDe({ ms })) + ' a las ' + horaLocal(ms) : '';

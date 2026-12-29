@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.4', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.5', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -278,11 +278,11 @@ function dichoNov(d) {
   return r;
 }
 function novedadesDia(d, l, cuando, may) {
-  const dicho = dichoNov(d), e = el('div', 's'), n = l.filter(x => x.k === 'nov' && (!dicho[x.id] || quietas.has(x.id))), mal = l.filter(x => x.k === 'novf'), g = l.find(x => x.k === 'novr') || { n: 0, tope: 30 };
+  const dicho = dichoNov(d), e = el('div', 's'), nb = l.filter(x => x.k === 'nov' && x.nb && (!dicho[x.id] || quietas.has(x.id))), n = l.filter(x => x.k === 'nov' && !x.nb && (!dicho[x.id] || quietas.has(x.id))), mal = l.filter(x => x.k === 'novf'), g = l.find(x => x.k === 'novr') || { n: 0, tope: 30 };
   const fuera = n.filter(x => x.fuera), van = n.filter(x => !x.fuera), solas = dicho.revisar ? dicho.revisar === 'no' : !!g.solas;
   if (fallos.nov) e.append(el('span', 'mal', fallos.nov));
   const mini = (txt, o, listo) => { const b = boton(txt, 'mini', () => contestar(o, listo)); b.className = 'mini'; return b; }, nota = x => { const a = enlace('📰 ' + x.s, x.u); a.className = 'mini'; a.setAttribute('aria-label', 'Leer la nota en ' + x.s); return a; };
-  const DIJO = { si: '✅ Está en el cuaderno', esta: '✅ Está en el cuaderno', no: '✅ No te interesa', ya: '✅ Ya lo sabías' }, res = (x, ...b) => { const y = dicho[x.id], va = mias.some(m => !m.listo && /^NOVEDAD\|(si|esta)\|/.test(m.t) && m.t.endsWith('|' + x.id)); return el('div', 'minis', fallos['nov' + x.id] ? el('div', 'mal w', fallos['nov' + x.id]) : null, ...(y && !cambia.has(x.id) ? [el('div', 's dijo', va ? '✅ Va al cuaderno…' : DIJO[y] || '✅ Anotado'), ...(y === 'no' || y === 'ya' ? [boton('Cambiar', 'mini', () => { cambia.add(x.id); pintar(memo.leer('datos'), '', true); })] : [])] : b)); };
+  const DIJO = x => ({ si: '✅ Está en el cuaderno', esta: '✅ Está en el cuaderno', no: x.nb ? '✅ No nos toca' : '✅ No te interesa', ya: '✅ Ya lo sabías' }), res = (x, ...b) => { const y = dicho[x.id], va = mias.some(m => !m.listo && /^NOVEDAD\|(si|esta)\|/.test(m.t) && m.t.endsWith('|' + x.id)); return el('div', 'minis', fallos['nov' + x.id] ? el('div', 'mal w', fallos['nov' + x.id]) : null, ...(y && !cambia.has(x.id) ? [el('div', 's dijo', va ? '✅ Va al cuaderno…' : DIJO(x)[y] || '✅ Anotado'), ...(y === 'no' || y === 'ya' ? [boton('Cambiar', 'mini', () => { cambia.add(x.id); pintar(memo.leer('datos'), '', true); })] : [])] : b)); };
   const una = x => {
     const para = (x.para || []).map(c => Isa.limpiar(c)).join(', ');
     return el('div', 'av', el('b', '', '📅 ' + may(cuando(x.f).replace(/^el /, '')) + ' · ' + x.t), x.por || para ? el('div', 'pq', (para ? 'Puede tocar a ' + para + '. ' : '') + (x.por || '')) : x.d ? el('div', 's', x.d) : null, nota(x),
@@ -290,6 +290,8 @@ function novedadesDia(d, l, cuando, may) {
   };
   const pliega = (id, txt, ...h) => { const m = el('details', '', el('summary', 's', txt), ...h); m.open = abiertos.has(id); m.ontoggle = () => { if (m.open) abiertos.add(id); else abiertos.delete(id); }; return m; };
   const r = [];
+  if (nb.length) r.push(el('div', '', nb.length === 1 ? 'El Vigía vio un cambio en las normas que usamos:' : 'El Vigía vio ' + nb.length + ' cambios en las normas que usamos:'), ...nb.map(x => el('div', 'av', el('b', '', '⚖️ ' + x.t), el('div', 'pq', x.d), nota(x),
+    res(x, mini('Lo vemos con Claude', 'si|' + x.id, '✅ Lo dejé en el cuaderno, para vos y Claude.'), mini('No nos toca', 'no|' + x.id, '✅ Listo, lo saco.')))));
   if (n.length) r.push(el('div', '', van.length ? n.some(x => x.ia) ? 'Hablé con el Vigía. De ' + n.length + (n.length === 1 ? ' novedad' : ' novedades') + ', ' + (van.length === 1 ? 'esta creo que te puede interesar:' : 'estas ' + van.length + ' creo que te pueden interesar:') : 'Hablé con el Vigía. No las pude filtrar, así que te muestro todas:' : 'Hablé con el Vigía y no hay nada que creo que te interese.'));
   r.push(...van.slice(0, VEO).map(una)); if (van.length > VEO) r.push(pliega('novedades', 'Ver ' + (van.length - VEO) + ' más', ...van.slice(VEO).map(una)));
   if (fuera.length) {

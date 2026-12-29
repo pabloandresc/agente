@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.9', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.10', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -304,10 +304,17 @@ function novedadesDia(d, l, cuando, may) {
   return r.concat(mal.map(x => el('div', 'av', el('b', '', '⚠️ El Vigía no pudo leer ' + x.t + (x.d ? ' desde el ' + Isa.ddmm(x.d) : '')), el('div', 's', 'Mirá vos los mails hasta que vuelva.'))));
 }
 /** 🛡️ La alícuota de la A.R.T. (Pablo, 29/12/2026): cuando llega el valor fijo ya se puede mirar; si cambió, falta ponerla en Nacional Soft el mismo día que el valor fijo. Lo arma la PC. */
+const llavesDadas = new Map();      // las que acabás de dar y la PC todavía no tomó
 function avisoArt(d) {
-  const mias = new Set(Isa.cuaderno(d).filter(x => !x.h).map(x => x.id)), l = ((d.equipo || {}).avisos || []).filter(x => x.q === 'art'), mirar = l.filter(x => x.k === 'mirar'), cambio = l.filter(x => x.k === 'cambio' && mias.has(x.id) && !(d.cola || []).some(c => c.t === 'CUADERNO|agenda|' + x.id));
-  if (!mirar.length && !cambio.length) return [];
+  const mias = new Set(Isa.cuaderno(d).filter(x => !x.h).map(x => x.id)), l = ((d.equipo || {}).avisos || []).filter(x => x.q === 'art'), mirar = l.filter(x => x.k === 'mirar'), aprobar = l.filter(x => x.k === 'aprobar'), cambio = l.filter(x => x.k === 'cambio' && !aprobar.some(y => y.c === x.c) && mias.has(x.id) && !(d.cola || []).some(c => c.t === 'CUADERNO|agenda|' + x.id));
+  if (!mirar.length && !cambio.length && !aprobar.length) return [];
   const c = el('div', '');
+  aprobar.forEach(x => {
+    const l = (d.llaves || {})[x.id] || {}, a = { id: x.id, titulo: x.t, ms: x.ms, llave: l }, e = el('div', 'mal'), ya = l.dada || llavesDadas.get(x.id) === x.mv;
+    c.append(el('div', 'av', el('b', '', 'Cambió la alícuota de la A.R.T. de ' + Isa.limpiar(x.c)), el('div', 'pq', x.antes + ' % → ' + x.nueva + ' %'), el('div', 's', x.que + '.'), x.mal && !ya ? el('div', 'mal', 'No pude cambiarla. ' + x.mal) : null,
+      ya ? el('div', 'l ok', '🔑 Ya tengo tu aprobación. La cambio en unos minutos, con la PC prendida.') : l.no ? el('div', 'l', '⚠️ ' + l.no)
+        : conCara() && l.firma ? el('div', 'g', botonCara(a, m => { llavesDadas.set(x.id, x.mv); aviso(m); pintar(memo.leer('datos'), '', true); }, t => { e.textContent = t; }, '🙂 Aprobar con mi cara')) : d.app ? el('div', 'g', enlace('🔑 Aprobar en la app', d.app + '/solos')) : null, e));
+  });
   if (mirar.length) {
     const per = [...new Set(mirar.map(x => x.per))], resto = mirar.filter(x => x.falta.length);
     c.append(el('div', 'av', el('b', '', 'Ya llegó el valor fijo de la A.R.T. de ' + per.join(' y ')), el('div', 's', 'Ya podés correr 🛡️ Alícuota A.R.T.: actualiza las dos cosas juntas.'),
@@ -618,8 +625,8 @@ function tarjetaCara() {
 /** ¿A esto agendado le falta la llave, y se la podés dar con la cara? */
 const conCara = () => Cara.puede() && Cara.estado(memo.leer('datos')) === 'activa';
 /** Mira tu cara y manda la llave. Sirve para lo de la pantalla y para los botones de la charla. */
-function botonCara(a, listo, falla) {
-  return boton(sinHacer(a) ? '🙂 Hacerlo ahora con mi cara' : '🙂 Dar la llave con mi cara', 'm w', async b => {
+function botonCara(a, listo, falla, txt) {
+  return boton(txt ? txt : sinHacer(a) ? '🙂 Hacerlo ahora con mi cara' : '🙂 Dar la llave con mi cara', 'm w', async b => {
     b.disabled = true;
     try { const m = await llamar('llave', 'llave', a.id, await Cara.dar(memo.leer('datos'), a)); b.remove(); charla.fresco = inicio(); listo(m); }
     catch (x) { b.disabled = false; falla('⚠️ No te pude tomar la llave: ' + Cara.motivo(x) + '.'); }

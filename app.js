@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.7', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.8', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -259,7 +259,7 @@ function pintar(d, estado, ya) {
   if (estado) h.push(el('p', 's', estado));
   (d.novedades || []).forEach(n => { const t = /^tiempo-/.test(n.id), r = t ? ratosSin(d) : null; if (!t || r || !(d.equipo || {}).ratos) h.push(novedad(n, r)); });      // ya elegiste todos: el aviso se va
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
-  const av = avisosEquipo(d);
+  const av = [...avisoArt(d), ...avisosEquipo(d)];
   h.push(...av, ...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : av.length ? [] : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
   const izq = el('div', 'izq', ...h), pie = [];      // en el iPad y la compu van en columnas (index.html)
   pie.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
@@ -302,6 +302,23 @@ function novedadesDia(d, l, cuando, may) {
   if (g.n >= g.tope && !solas && !dicho.revisar) r.push(el('div', 'av', el('b', '', 'Llevo ' + g.n + ' bien descartadas seguidas. ¿Dejo de pedirte que las revises?'), el('div', 'minis', mini('Sí, dejá de pedirme', 'revisar|no', '✅ Listo. Igual las podés mirar.'), mini('No, seguí', 'revisar|si', '✅ Dale, te las sigo mostrando.'))));
   r.push(e);
   return r.concat(mal.map(x => el('div', 'av', el('b', '', '⚠️ El Vigía no pudo leer ' + x.t + (x.d ? ' desde el ' + Isa.ddmm(x.d) : '')), el('div', 's', 'Mirá vos los mails hasta que vuelva.'))));
+}
+/** 🛡️ La alícuota de la A.R.T. (Pablo, 29/12/2026): cuando llega el valor fijo ya se puede mirar; si cambió, falta ponerla en Nacional Soft el mismo día que el valor fijo. Lo arma la PC. */
+function avisoArt(d) {
+  const mias = new Set(Isa.cuaderno(d).filter(x => !x.h).map(x => x.id)), l = ((d.equipo || {}).avisos || []).filter(x => x.q === 'art'), mirar = l.filter(x => x.k === 'mirar'), cambio = l.filter(x => x.k === 'cambio' && mias.has(x.id) && !(d.cola || []).some(c => c.t === 'CUADERNO|agenda|' + x.id));
+  if (!mirar.length && !cambio.length) return [];
+  const c = el('div', '');
+  if (mirar.length) {
+    const per = [...new Set(mirar.map(x => x.per))], resto = mirar.filter(x => x.falta.length);
+    c.append(el('div', 'av', el('b', '', 'Ya llegó el valor fijo de la A.R.T. de ' + per.join(' y ')), el('div', 's', 'Ya podés correr 🛡️ Alícuota A.R.T.: actualiza las dos cosas juntas. Falta: ' + mirar.map(x => Isa.limpiar(x.c)).join(', ') + '.'),
+      ...resto.map(x => el('div', 's mal', Isa.limpiar(x.c) + ': quedó sin cambiar en ' + x.falta.join(' y ') + '.')), d.app ? enlace('🛡️ Ir a Sueldos', d.app + '/menu/SUELDOS') : null));
+  }
+  cambio.forEach(x => {
+    const ms = x.f ? Date.parse(x.f + 'T' + x.h + ':00-03:00') : 0, va = ms > Date.now(), cuando = va ? cuandoDia(Isa.diaDe({ ms })) + ' a las ' + horaLocal(ms) : '';
+    c.append(el('div', 'av', el('b', '', 'Cambió la alícuota de la A.R.T. de ' + Isa.limpiar(x.c)), el('div', 'pq', x.t + '.'), el('div', 's', va ? 'El valor fijo lo tenés agendado para el ' + cuando + '. Te sugiero hacer las dos cosas juntas.' : 'La tenés en el cuaderno, para ponerle día.'), fallos[x.id] ? el('div', 'mal', fallos[x.id]) : null,
+      el('div', 'minis', va ? boton('📅 Agendarla el ' + cuando, 'mini', () => cambiar('agenda|' + x.id, x.id, x.id, ms, '✅ Va a tu calendario: ' + cuando + '.', x.t.slice(0, 140) + ' · ' + x.c)) : null, boton('✔ Ya la puse', 'mini', () => cambiar('hecho|' + x.id, x.id, x.id, 0, '✅ Listo, la marco como hecha.')))));
+  });
+  return [el('div', 'c nov de', laCara('daniela'), c)];
 }
 /** ⏰ Lo que avisan los contadores: hay que empezar algo, o sale un mail y falta un archivo (Pablo, 26/12/2026). Lo arma la PC por adelantado: avisos_equipo.py. */
 function avisosEquipo(d) {

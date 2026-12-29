@@ -164,21 +164,33 @@ const Isa = (() => {
     return a ? { decir: 'Listo, ya está en tu calendario. ¿Me das la llave? Tocá el botón y te miro la cara.', voz: 'Listo, ya está en tu calendario. ¿Me das la llave? Tocá el botón y te miro la cara.', cara: [a], estado: { espera: null }, fin: true } : null;
   }
 
+  /** 📌 Quién hace una tarea del calendario (Pablo, 29/12/2026): {q: vos | solo | cliente | vto, t: cómo se dice, h: ya está hecha}. Lo manda la PC. */
+  function quienHace(datos, titulo, f) {
+    const o = titulo.replace(/\s*\(Grupo [^)]*\)\s*$/i, '').trim(), l = ((datos.equipo || {}).cal || []).filter(x => x.o === o), x = l.find(y => y.f === f), y = x || l[0];
+    const h = !!(x && x.h) || cuaderno(datos).some(z => z.h && z.o === o && z.f === f);
+    return y ? { q: y.q, t: y.t, h } : { q: 'vos', t: titulo, h };
+  }
   function resumen(datos, ahora, k, sinFeriado) {
     const hoy = partes(ahora), es = ms => dias(partes(new Date(ms)), hoy) === k, f = iso(new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k, 12));
     const ag = datos.agenda.filter(a => es(a.ms) && !(a.atrasado && k === 0)), viejos = k === 0 ? datos.agenda.filter(a => a.atrasado) : [];
-    const cu = abiertas(datos).filter(x => x.k !== 'sug' && x.f && dias(deIso(x.f), hoy) === k && (!x.con || x.r)), enCua = t => cu.some(x => x.o && t.startsWith(x.o));      // lo que ya está en el cuaderno no se dice dos veces
-    const cli = [...new Set((k === 0 ? datos.tareas.filter(t => !enCua(t)) : (datos.proximas || []).filter(x => !enCua(x.titulo)).filter(x => x.dia === f).map(x => x.titulo)).map(limpio))];
+    const cu = abiertas(datos).filter(x => x.k !== 'sug' && x.f && dias(deIso(x.f), hoy) === k && !esperando(x)), enCua = t => cu.some(x => x.o && t.startsWith(x.o));      // lo que ya está en el cuaderno no se dice dos veces
+    const cal = (k === 0 ? datos.tareas : (datos.proximas || []).filter(x => x.dia === f).map(x => x.titulo)).filter(t => !enCua(t)).map(t => quienHace(datos, t, f)).filter(x => !x.h);
+    const de = q => [...new Set(cal.filter(x => x.q === q).map(x => q === 'vos' ? limpio(x.t) : M(limpiar(x.t))))], cli = de('vos'), solo = de('solo'), ellos = de('cliente'), vto = de('vto');
+    const falta = k > 1 ? [] : ((datos.equipo || {}).avisos || []).filter(x => x.k === 'mail' && x.f === f && x.v <= iso(ahora));      // sale solo, pero le faltan archivos: eso sí es tuyo
     const cuando = k === 0 ? 'hoy' : k === 1 ? 'mañana' : diaDicho(new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k, 12).getTime(), ahora);
     const fer = (datos.feriados || []).find(x => x.dia === f), t = [];
     if (fer && !sinFeriado) t.push(feriadosDichos([fer], ahora));
     if (ag.length) t.push(mayus(cuando) + ' tenés ' + junta(ag.map(a => limpio(a.titulo) + ', a ' + horaDicha(a.ms) + ((a.llave && a.llave.dada) || a.mandada ? ', y ya tengo la llave' : a.llave && !a.llave.no ? ', y me falta tu llave' : ''))) + '.');
     if (cli.length) t.push((ag.length ? 'Y de tus clientes: ' : mayus(cuando) + ', de tus clientes: ') + junta(cli.slice(0, 5)) + (cli.length > 5 ? '. Y ' + (cli.length - 5) + ' más, que las ves en pantalla' : '') + '.');
-    if (k > 0 && cu.length) t.push('Del cuaderno, para ' + cuando + ': ' + junta(cu.map(nombreDe)) + '.');
+    if (k > 0 && cu.length) t.push('Del cuaderno, para ' + cuando + ': ' + junta(cu.map(x => M(nombreDe(x)))) + '.');
+    if (vto.length) t.push('Vence: ' + junta(vto) + '.');
+    if (ellos.length) t.push('De tus clientes esperás: ' + junta(ellos) + '.');
+    if (solo.length && !sinFeriado) t.push((solo.length > 1 || /^\u2060?los /.test(solo[0]) ? 'Salen solos: ' : 'Sale solo: ') + junta(solo) + '.');
+    falta.forEach(x => t.push('Ojo, al mail de ' + M(limpiar(x.t)) + ' de ' + M(x.c) + ' todavía le faltan archivos, y eso es tuyo.'));
     const sola = viejos.filter(a => esSolo(a.titulo)), tuyos = viejos.filter(a => !esSolo(a.titulo));
     if (tuyos.length) t.push('Te quedó pendiente de antes ' + junta(tuyos.map(a => limpio(a.titulo))) + '.');
     if (sola.length) t.push('De antes quedó ' + junta(sola.map(a => limpio(a.titulo))) + ': lo hago yo, no bien esté prendida la PC.');
-    return { hay: ag.length + cli.length + viejos.length + (k > 0 ? cu.length : 0), texto: t.join(' '), cuando };
+    return { hay: ag.length + cli.length + viejos.length + falta.length + (k > 0 ? cu.length : 0), otros: solo.length + ellos.length + vto.length, texto: t.join(' '), cuando };
   }
 
   // ---------------------------------------------------------------- entender
@@ -1171,7 +1183,7 @@ const Isa = (() => {
       const nov = k === 0 ? (datos.novedades || []).map(x => M(x.texto.replace(/\.$/, '')) + '.').join(' ') : '', falta = k === 0 ? sinLlave(datos, ahora) : [];
       const mas = k === 0 ? propuestas(datos).map(x => x.pregunta.replace(/\s*¿[^?]*\?\s*$/, '') + ' Elegí el día en la pantalla.').join(' ') : '';      // «ya se puede hacer» (25/12/2026)
       const cu = k === 0 ? paraHoy(datos, ahora) : [], delCua = cu.length ? ' Del cuaderno, para hoy: ' + cu.map((x, i) => (i + 1) + ', ' + nombreDe(x)).join('; ') + '.' : '';
-      const base = (nov ? nov + ' ' : '') + (mas ? mas + ' ' : '') + r.texto + (r.hay || cu.length ? '' : (r.texto ? ' ' : '') + 'Para ' + r.cuando + ' no tenés nada.') + delCua;
+      const base = (nov ? nov + ' ' : '') + (mas ? mas + ' ' : '') + r.texto + (r.hay || cu.length ? '' : (r.texto ? ' ' : '') + 'Para ' + r.cuando + ' no tenés nada' + (r.otros ? ' más' : '') + '.') + delCua;
       const f = k === 0 ? faltaCara(datos).filter(a => falta.includes(a)) : [];
       if (f.length) return di(base + ' Para eso necesito tu llave: tocá el botón y te miro la cara.', null, { cara: f, fin: true });
       if (falta.length) return di(base + (falta.some(a => a.atrasado) ? ' ¿Hago ahora lo que quedó? Prendé la PC y dame la llave, con el botón.' : ' Para eso necesito que prendas la PC y me des la llave, con el botón.'), null, { abrir: { txt: '🔑 Dar la llave', url: falta[0].llave.url }, fin: true });
@@ -1278,6 +1290,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + cada + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conRep(tit, p.rep), ms] }, p.rep ? 'Listo, ya está en tu calendario. Cuando la marques como hecha, te agendo la que sigue.' : p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + cada + '.' + ojo + ' ¿Sí?', !propia ? undefined : [{ f: 'pendiente', a: ['CUADERNO|' + (p.nota ? 'pri|' + p.nota + '|' + p.pri + '¦con|' + p.nota + '|' + p.con + '¦agenda|' + p.nota : 'nueva|' + p.pri + '|' + p.con + '|' + sinRep(conRep(tit, p.rep)).trim())] }]);
     }
   }
-  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, mejor, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, quienHace, localIso, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, mejor, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

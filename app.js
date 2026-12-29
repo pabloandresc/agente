@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.10', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.11', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -262,7 +262,7 @@ function pintar(d, estado, ya) {
   const av = [...avisoArt(d), ...avisosEquipo(d)];
   h.push(...av, ...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : av.length ? [] : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
   const izq = el('div', 'izq', ...h), pie = [];      // en el iPad y la compu van en columnas (index.html)
-  pie.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t); return el('div', '', t, b ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
+  pie.push(el('h2', '', '📌 Hoy en Clientes Mios'), d.tareas.length ? el('div', 'c', ...d.tareas.map(t => { const b = enlaceDe(t), n = notaDe(d, t, Isa.localIso(new Date())); return el('div', '', t, n ? el('div', 's', n) : null, b && !n ? el('div', 'g', b) : null); })) : el('p', 's', 'Hoy no hay tareas.'));
   const rel = memo.leer('reloj') && tarjetaReloj(d); if (rel) izq.prepend(rel);
   pie.push(el('p', 's', 'Datos de la PC: ' + (d.generado || 'todavía no llegaron') + ' (hora argentina)'), tarjetaPC(d));
   cuerpo.replaceChildren(izq, el('div', 'der', tarjetaCuaderno(d), tarjetaEquipo(d)), el('div', 'pie', ...pie));
@@ -976,10 +976,12 @@ function susErrores(q, x, mm, anula) {
     ...l.map(y => el('div', 'ren err' + (y.no ? ' s' : ''), el('div', '', (y.no ? '✖ ' : '') + y.t, el('div', 's', quienSoy(y.c) + ' · ' + Isa.ddmm(y.dia) + (y.no ? ' · no cuenta' : ''))), boton(y.no ? 'Sí era un error' : 'No era un error', '', () => anula(y.id, !y.no)))),
     l.length ? el('div', 's l', 'El detalle, con nombres e importes, está en el informe de la PC.') : null)];
 }
+/** 📌 Lo que no tenés que hacer vos, dicho al lado. */
+const notaDe = (d, t, f) => { const x = Isa.quienHace(d, t, f); return x.h ? '✅ Ya está hecha' : { solo: '🤖 Sale solo', cliente: '👤 Lo manda el cliente' }[x.q] || ''; };
 /** ⏰ El contador del tiempo: lo que vence en los próximos días, del calendario Clientes Mios. */
 function loQueViene(d) {
-  const l = [...d.tareas.map(x => ['hoy', x]), ...d.proximas.map(x => [cuandoDia(x.dia), x.titulo])];
-  return el('div', 'an', el('b', '', '⏰ Los próximos 7 días'), ...(l.length ? l.map(([a, b]) => el('div', 's', a + ' · ' + b)) : [el('div', 's', 'No hay nada en el calendario.')]), el('div', 's l', 'El tiempo de todos lo junta en 📊 El mes, más abajo.'));
+  const l = [...d.tareas.map(x => ['hoy', x, notaDe(d, x, Isa.localIso(new Date()))]), ...d.proximas.map(x => [cuandoDia(x.dia), x.titulo, notaDe(d, x.titulo, x.dia)])];
+  return el('div', 'an', el('b', '', '⏰ Los próximos 7 días'), ...(l.length ? l.map(([a, b, n]) => el('div', 's', a + ' · ' + b + (n ? ' · ' + n : ''))) : [el('div', 's', 'No hay nada en el calendario.')]), el('div', 's l', 'El tiempo de todos lo junta en 📊 El mes, más abajo.'));
 }
 let mesVisto = '';
 /** 📊 Cómo se reparte el tiempo del mes: por quién y por cliente. */

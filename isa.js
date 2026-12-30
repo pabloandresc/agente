@@ -168,13 +168,102 @@ const Isa = (() => {
   function quienHace(datos, titulo, f) {
     const o = titulo.replace(/\s*\(Grupo [^)]*\)\s*$/i, '').trim(), l = ((datos.equipo || {}).cal || []).filter(x => x.o === o), x = l.find(y => y.f === f), y = x || l[0];
     const h = !!(x && x.h) || cuaderno(datos).some(z => z.h && z.o === o && z.f === f);
-    return y ? { q: y.q, t: y.t, h } : { q: 'vos', t: titulo, h };
+    return y ? { q: y.q, t: y.t, h } : { q: /^\W*Vto\./.test(o) ? 'vto' : /^\W*(?:Crear mail|Envío de mail|Enviar (?:FC|AUT))\b/.test(o) ? 'solo' : /^\W*Límite P\/envío/.test(o) ? 'cliente' : 'vos', t: titulo, h };
+  }
+  /** 🗓️ Al elegir un día: ¿esto que hay en Google es una tarea tuya? No lo son un vencimiento, lo que sale solo, lo del cliente, un cumpleaños o un feriado (Pablo, 30/12/2026).
+      e = {t, d: todo el día, i, c: [calendario]}. Devuelve '' si es tuya, o por qué no. */
+  function noEsTuya(datos, e, f) {
+    if (/cumplea|birthday/i.test((e.c || [])[0] || '') || /\bcumple/i.test(e.t)) return 'cumpleaños';
+    if (/festivo|feriado|holiday/i.test((e.c || [])[0] || '') || /^\[(?:NO )?FESTIVO\]/.test(e.t)) return 'feriado';
+    if (esSolo(e.t)) return 'sale solo';
+    const x = quienHace(datos, e.t.replace(/^\*\s*/, ''), f);
+    return x.h ? 'ya está hecha' : { vto: 'vencimiento', solo: 'sale solo', cliente: 'lo manda el cliente' }[x.q] || '';
+  }
+
+  // ---------------------------------------------------------------- 🧮 lo que avisan los contadores (Pablo, 30/12/2026): lo arma la PC con los tildes de la app (contadores.py)
+  const CONTA = { sueldos: 'Liquidación y Control de Sueldos', impuestos: 'Liquidación y Control de Impuestos' };      // como lo dice Pablo (30/12/2026)
+  /** Lo que cada contador necesita. todo = también lo que todavía no toca. Se va cuando la marcás hecha, aunque la PC no lo haya tomado. */
+  function deContadores(datos, ahora, todo) {
+    const hechas = new Set(cuaderno(datos).filter(x => x.h).map(x => x.id)), hoy = iso(ahora);
+    return ((datos.equipo || {}).avisos || []).filter(x => (x.k === 'empezar' || x.k === 'tarea') && CONTA[x.q] && !hechas.has(x.id) && (todo || x.v <= hoy));
+  }
+  /** El Vigía antes de liquidar: {t, mal: hay que correrlo ahora}. */
+  function delVigia(vi, ahora) {
+    if (!vi || !vi.e) return null;
+    const hoy = iso(ahora), dia = f => diaDicho(armar(deIso(f), 12, 0), ahora);
+    if (vi.e === 'ok') return { t: 'El Vigía revisó las normas ' + dia(vi.d) + ' y no hay nada nuevo: podemos avanzar.' };
+    if (vi.e === 'nov') return { t: 'El Vigía encontró algo para mirar antes: ' + M(junta(vi.l || [])) + '.', mira: true };
+    if (vi.e === 'ag' && vi.d > hoy) return { t: 'El Vigía lo tenés agendado para ' + dia(vi.d) + '.' };
+    if (vi.e === 'ag' && vi.d === hoy) return { t: 'Hoy te toca correr el Vigía, antes de liquidar.', mal: true };
+    return { t: 'El Vigía no revisó las normas en la última semana: conviene correrlo antes de liquidar.', mal: true };
+  }
+  /** En qué está la liquidación de un cliente, en el orden del mes: novedades → cargar asistencia → Nacional Soft → control → lo demás (Pablo, 30/12/2026). Renglones para la pantalla y la voz. */
+  function loQueFalta(x, ahora) {
+    const l = [], dia = f => diaDicho(armar(deIso(f), 12, 0), ahora), hoy = iso(ahora), rob = x.rob && M(x.rob.n), ns = x.ns && M(junta(x.ns));
+    if (x.ya) {
+      if (x.he) l.push('Ya está: ' + M(junta(x.he)) + '.');
+      if (x.ns) l.push('Falta sacar de Nacional Soft: ' + ns + '.');
+    } else if (x.et === 'cl') {
+      l.push('Estamos esperando ' + M(junta(x.cl)) + (x.hl ? ': tiene tiempo hasta ' + dia(x.hl) + '.' : '.'));
+      l.push('Cuando llegue, arrancás por ' + rob + (ns ? ' y después sacás lo de Nacional Soft.' : '.'));
+      return l;
+    } else if (x.et === 'nov') l.push('Las novedades cierran ' + dia(x.hl) + ': si no avisa nada, ese día ya podés empezar.');
+    else if (x.sn) l.push('No llegó la planilla de asistencia: se liquida como el mes pasado.');
+    else if (x.pl) l.push('Ya llegó la planilla de asistencia.');
+    else if (x.hl === hoy) l.push('Hoy cierran las novedades: si no te avisó nada, ya podés empezar.');
+    else if (x.hl) l.push('Las novedades ya cerraron: podés empezar.');
+    if (x.gs) l.push('Todavía no llegó ' + M(junta(x.gs)) + '.');
+    if (x.obs) l.push('El control de liquidación quedó con observaciones: miralas.');
+    if (x.ya) { if (rob) l.push('Lo próximo es ' + rob + '.'); }
+    else if (x.et === 'rob0') l.push('Arrancás por ' + rob + (ns ? ' y después sacás lo de Nacional Soft.' : '.'));
+    else if (ns) l.push((x.et === 'nov' ? 'Después sacás de Nacional Soft: ' : 'Ahora toca sacar de Nacional Soft: ') + ns + '.', ...(rob ? ['Y seguís por ' + rob + '.'] : []));
+    else if (rob) l.push(x.et ? 'De Nacional Soft ya está todo: arrancás por ' + rob + '.' : 'Se arranca por ' + rob + '.');
+    if (x.mf && x.mf >= hoy && dias(deIso(x.mf), partes(ahora)) <= 1) l.push('El mail se arma ' + dia(x.mf) + ' a ' + horaDicha(Date.parse(x.mf + 'T' + x.mh + ':00-03:00')) + '.');
+    return l;
+  }
+  /** ¿Ya puede tocar el botón del robot? No mientras se espera al cliente o falta sacar algo antes. */
+  const puedeCorrer = x => !!x.rob && (!!x.ya || !x.et || x.et === 'rob' || x.et === 'rob0');
+  /** Lo mismo, dicho. l = lo de deContadores, que ya viene en orden: primero lo que sale antes. */
+  function diceContador(l, ahora) {
+    const t = [], v = [], hoy = iso(ahora), dia = f => diaDicho(armar(deIso(f), 12, 0), ahora);
+    Object.keys(CONTA).forEach(q => {
+      const m = l.filter(x => x.q === q), e = m.filter(x => x.k === 'empezar'), que = CONTA[q]; if (!m.length) return;
+      t.push('Hablé con el contador de ' + q + '.');
+      if (q === 'sueldos') e.forEach((x, i) => {
+        const r = loQueFalta(x, ahora);
+        t.push(mayus((e.length < 2 ? '' : i ? 'Después, ' : 'Primero, ') + (x.ya ? 'seguimos con ' : '') + que + ' de ' + M(limpiar(x.c)) + (x.ya ? '.' : x.f < hoy ? ' era para ' + dia(x.f) + ' y no está empezada.' : ': es para ' + dia(x.f) + '.')), ...r);
+      });
+      else [...new Set(e.map(x => x.f))].forEach(f => {
+        const s = [...new Set(e.filter(x => x.f === f).map(x => limpiar(x.c)))], orden = s.length > 1 ? ', en este orden: ' : ' de ';
+        t.push(f < hoy ? que + ' de ' + M(junta(s)) + ' era para ' + dia(f) + ' y no está empezada.' : mayus(dia(f)) + ' hay que empezar con ' + que + orden + M(junta(s)) + '.');
+      });
+      v.push(...e.filter(x => !x.ya).map(x => delVigia(x.vi, ahora)).filter(Boolean));
+      m.filter(x => x.k === 'tarea').forEach(x => { t.push((x.f < hoy ? 'Te quedó sin hacer, de ' + dia(x.f) : mayus(dia(x.f)) + ' te toca') + ': ' + M(limpiar(x.t) + (x.c ? ', de ' + limpiar(x.c) : '')) + '.'); });
+    });
+    const peor = v.find(x => x.mal) || v.find(x => x.mira) || v[0]; if (peor) t.push(peor.t);
+    return t.join(' ');
+  }
+  const R_CONTA = /\bque\b.*\b(?:dijo|dice|necesita|pide|quiere|cuenta)\b.*\bcontador\w*|\bcontador\w*\b.*\b(?:que|algo)\b.*\b(?:falta\w*|necesita\w*|dice\w*|dijo|pide\w*)|\b(?:que|cuanto|algo)\b.*\bfalta\w*\b.*\b(?:liquid\w+|sueldos?|impuestos|iva|iibb|ingresos brutos|nacional soft|national soft)\b|\b(?:tengo|tenemos|esta) todo\b.*\b(?:liquid\w+|sueldos?|impuestos)\b/;
+  /** «¿Qué me falta para liquidar?», «¿qué dice el contador de sueldos?» */
+  function preguntaContador(n, datos, ahora, di) {
+    if (!R_CONTA.test(n)) return null;
+    const c = clienteDicho(n, datos), q = /\bsueldos?\b/.test(n) ? 'sueldos' : /\b(?:impuestos|iva|iibb|ingresos brutos)\b/.test(n) ? 'impuestos' : '', l = deContadores(datos, ahora, true).filter(x => (!q || x.q === q) && (!c || !x.c || norm(x.c) === norm(c)) && (x.k === 'empezar' || x.v <= iso(ahora)));
+    if (!l.length) return di((q ? 'El contador de ' + q + ' no necesita nada de vos' : 'Los contadores no necesitan nada de vos') + ' por ahora.', { tipo: 'mas' });
+    return di(diceContador(l, ahora), { tipo: 'mas' });
+  }
+  /** «Ya saqué el Libro de la segunda quincena»: los archivos se tildan solos cuando aparecen en la carpeta; acá no se tilda nada a ciegas. */
+  function yaElArchivo(n, datos, ahora, di) {
+    const l = [].concat(...deContadores(datos, ahora, true).map(x => (x.ns || []).concat(x.cl || [], x.gs || []).map(t => ({ titulo: t + ' ' + limpiar(x.c), t, c: x.c })))), h = buscar(n, { agenda: l }).filter(x => { const q = raices(n), s = raices(x.t); return s.filter(y => q.includes(y)).length >= Math.min(2, s.length); });
+    if (!h.length) return null;
+    const g = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(datos.generado || ''), cuando = g ? ' La PC miró la carpeta a ' + horaDicha(Date.parse(g[1] + 'T' + g[2] + ':00-03:00')) + '.' : '';
+    return di('Todavía no lo veo en la carpeta: ' + M(junta([...new Set(h.map(x => x.t + ' de ' + limpiar(x.c)))])) + '.' + cuando + ' Cuando aparece, se marca solo.', { tipo: 'mas' }, { voz: 'Todavía no lo veo en la carpeta. Cuando aparece, se marca solo.' });
   }
   function resumen(datos, ahora, k, sinFeriado) {
     const hoy = partes(ahora), es = ms => dias(partes(new Date(ms)), hoy) === k, f = iso(new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k, 12));
     const ag = datos.agenda.filter(a => es(a.ms) && !(a.atrasado && k === 0)), viejos = k === 0 ? datos.agenda.filter(a => a.atrasado) : [];
     const cu = abiertas(datos).filter(x => x.k !== 'sug' && x.f && dias(deIso(x.f), hoy) === k && !esperando(x)), enCua = t => cu.some(x => x.o && t.startsWith(x.o));      // lo que ya está en el cuaderno no se dice dos veces
-    const cal = (k === 0 ? datos.tareas : (datos.proximas || []).filter(x => x.dia === f).map(x => x.titulo)).filter(t => !enCua(t)).map(t => quienHace(datos, t, f)).filter(x => !x.h);
+    const conta = sinFeriado || k > 1 ? [] : deContadores(datos, ahora, k > 0).filter(x => k === 0 || x.f === f), suyos = cuaderno(datos).filter(x => x.av && conta.some(y => y.id === x.id && x.f === f)), diceloEl = t => suyos.some(x => x.o && t.startsWith(x.o));      // lo cuenta el contador, con lo que falta
+    const cal = (k === 0 ? datos.tareas : (datos.proximas || []).filter(x => x.dia === f).map(x => x.titulo)).filter(t => !enCua(t) && !diceloEl(t)).map(t => quienHace(datos, t, f)).filter(x => !x.h);
     const de = q => [...new Set(cal.filter(x => x.q === q).map(x => q === 'vos' ? limpio(x.t) : M(limpiar(x.t))))], cli = de('vos'), solo = de('solo'), ellos = de('cliente'), vto = de('vto');
     const falta = k > 1 ? [] : ((datos.equipo || {}).avisos || []).filter(x => x.k === 'mail' && x.f === f && x.v <= iso(ahora));      // sale solo, pero le faltan archivos: eso sí es tuyo
     const cuando = k === 0 ? 'hoy' : k === 1 ? 'mañana' : diaDicho(new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k, 12).getTime(), ahora);
@@ -183,6 +272,7 @@ const Isa = (() => {
     if (ag.length) t.push(mayus(cuando) + ' tenés ' + junta(ag.map(a => limpio(a.titulo) + ', a ' + horaDicha(a.ms) + ((a.llave && a.llave.dada) || a.mandada ? ', y ya tengo la llave' : a.llave && !a.llave.no ? ', y me falta tu llave' : ''))) + '.');
     if (cli.length) t.push((ag.length ? 'Y de tus clientes: ' : mayus(cuando) + ', de tus clientes: ') + junta(cli.slice(0, 5)) + (cli.length > 5 ? '. Y ' + (cli.length - 5) + ' más, que las ves en pantalla' : '') + '.');
     if (k > 0 && cu.length) t.push('Del cuaderno, para ' + cuando + ': ' + junta(cu.map(x => M(nombreDe(x)))) + '.');
+    if (conta.length) t.push(diceContador(conta, ahora));
     if (vto.length) t.push('Vence: ' + junta(vto) + '.');
     if (ellos.length) t.push('De tus clientes esperás: ' + junta(ellos) + '.');
     if (solo.length && !sinFeriado) t.push((solo.length > 1 || /^\u2060?los /.test(solo[0]) ? 'Salen solos: ' : 'Sale solo: ') + junta(solo) + '.');
@@ -190,7 +280,7 @@ const Isa = (() => {
     const sola = viejos.filter(a => esSolo(a.titulo)), tuyos = viejos.filter(a => !esSolo(a.titulo));
     if (tuyos.length) t.push('Te quedó pendiente de antes ' + junta(tuyos.map(a => limpio(a.titulo))) + '.');
     if (sola.length) t.push('De antes quedó ' + junta(sola.map(a => limpio(a.titulo))) + ': lo hago yo, no bien esté prendida la PC.');
-    return { hay: ag.length + cli.length + viejos.length + falta.length + (k > 0 ? cu.length : 0), otros: solo.length + ellos.length + vto.length, texto: t.join(' '), cuando };
+    return { hay: ag.length + cli.length + viejos.length + falta.length + conta.length + (k > 0 ? cu.length : 0), otros: solo.length + ellos.length + vto.length, texto: t.join(' '), cuando };
   }
 
   // ---------------------------------------------------------------- entender
@@ -454,13 +544,15 @@ const Isa = (() => {
   /** Con prioridad y sin día: Daniela te pregunta cuándo. La 1, siempre; la 2 y la 3, cuando quedan pocos días. */
   const sinDia = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.p && !diaDe(x) && !esperando(x) && (x.p === 1 || (x.tp && dias(deIso(x.tp), partes(ahora)) <= 5)));
   const preguntaDia = (l, ahora) => 'Pablo, «' + nombreDe(l[0]) + '» tiene prioridad ' + l[0].p + ' y todavía no está agendado' + (l[0].tp ? dias(deIso(l[0].tp), partes(ahora)) < 0 ? '. El plazo venció el ' + ddmm(l[0].tp) : '. Hay plazo hasta el ' + ddmm(l[0].tp) : '') + '.' + (l.length > 1 ? ' Y tenés ' + (l.length - 1) + ' más así.' : '') + ' ¿Cuándo lo vas a hacer?';
-  const abiertas = datos => cuaderno(datos).filter(x => !x.h).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
+  // av = la avisa su contador: no se lista en el cuaderno (Pablo, 30/12/2026: «dejar lo que no me avisa nadie»), pero se puede marcar hecha
+  const delContador = datos => cuaderno(datos).filter(x => x.av && !x.h);
+  const abiertas = datos => cuaderno(datos).filter(x => !x.h && !x.av).map((x, i) => ({ x, i })).sort((a, b) => ((a.x.p || 9) - (b.x.p || 9)) || (a.x.p ? 0 : (a.x.k === 'sug') - (b.x.k === 'sug')) || (!diaDe(a.x) - !diaDe(b.x)) || diaDe(a.x).localeCompare(diaDe(b.x)) || (a.x.ms || 0) - (b.x.ms || 0) || a.i - b.i).map(a => a.x);
   /** Lo que ya no hace falta mirar en el cuaderno: tiene quién lo hace y día (Pablo, 26/12/2026: «sin prioridad» también es una prioridad). Queda en la ficha de cada uno.
       Vuelve a aparecer si está atrasado, o si el avatar ya contestó. Elegiste el día: que se pase del plazo no la retiene (Pablo, 27/12/2026). */
   const repartida = (x, ahora) => { const d = diaDe(x), p = plazo(x, ahora); return x.k !== 'sug' && !!d && !x.r && !(p && p.mal) && dias(deIso(d), partes(ahora)) >= 0 && !(x.a && x.a.atrasado) && !!(x.sola || x.con); };
   const porRepartir = (datos, ahora) => abiertas(datos).filter(x => !repartida(x, ahora));
   /** Los números de la última lista que te mostró; si no te mostró ninguna, el orden de siempre. */
-  const numeradas = (datos, estado) => { const l = cuaderno(datos), v = estado && estado.lista; return v ? v.map(id => l.find(x => x.id === id) || null) : abiertas(datos); };
+  const numeradas = (datos, estado) => { const l = cuaderno(datos), v = estado && estado.lista; return v ? v.map(id => l.find(x => x.id === id) || null) : abiertas(datos).concat(delContador(datos)); };
   /** Lo que hay que preguntarte hoy: con fecha cumplida. Lo que es para ver con otro espera a que ese otro conteste. */
   const paraHoy = (datos, ahora) => abiertas(datos).filter(x => x.k !== 'sug' && x.f && dias(deIso(x.f), partes(ahora)) <= 0 && !esperando(x));
   const nombreDe = x => x.t.replace(/\s*…$/, '') + (x.c ? ', de ' + limpiar(x.c) : '');
@@ -550,14 +642,14 @@ const Isa = (() => {
   }
   function mostrar(datos, di, l, titulo, mas) {
     l = l || abiertas(datos);
-    return l.length ? di(titulo || 'En el cuaderno tenemos ' + (l.length === 1 ? 'una cosa' : l.length + ' cosas') + '. Decime, por ejemplo: la 1 ya la hice, o la 2 pasala para el lunes.', { tipo: 'mas' }, { lista: l.map(x => x.id), voz: 'Te lo dejo en pantalla.', ...mas }) : di((titulo ? titulo + ' ' : '') + 'No tengo nada anotado para vos.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
+    return l.length ? di(titulo || 'En el cuaderno tenemos ' + (l.length === 1 ? 'una tarea' : l.length + ' tareas') + '. Decime, por ejemplo: la 1 ya la hice, o la 2 pasala para el lunes.', { tipo: 'mas' }, { lista: l.map(x => x.id), voz: 'Te lo dejo en pantalla.', ...mas }) : di((titulo ? titulo + ' ' : '') + 'No tengo nada anotado para vos.', { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
   }
   /** El cuaderno como en la pantalla: lo que falta repartir. Si nombrás a alguien, a un cliente o decís «todo», va todo. */
   function verCuaderno(datos, di, l, todo, ahora) {
     if (todo) return mostrar(datos, di, l);
     const f = porRepartir(datos, ahora), van = l.length - f.length, mas = van > 0 ? ' Hay ' + van + ' más con su día y quién las hace: decime «mostrame todo el cuaderno» si las querés ver.' : '';
     if (!f.length && van > 0) return di('No te queda nada para mirar en el cuaderno.' + mas, { tipo: 'mas' }, { voz: 'Te lo dejo en pantalla.' });
-    return mostrar(datos, di, f, van > 0 ? 'En el cuaderno tenés ' + (f.length === 1 ? 'una cosa' : f.length + ' cosas') + ' para mirar.' + mas : '');
+    return mostrar(datos, di, f, van > 0 ? 'En el cuaderno tenés ' + (f.length === 1 ? 'una tarea' : f.length + ' tareas') + ' para mirar.' + mas : '');
   }
   function informe(datos, quien, di) {
     const i = (datos.informes || {})[quien];
@@ -589,7 +681,8 @@ const Isa = (() => {
       if (/^\s*(?:si+|dale|claro|ya esta\w*|tod[oa]s|las hice|ya las hice|(?:si )?(?:todas|las dos))\b/.test(n) && w <= 5 && !porNumero(n).length) return cambiar(l.map(x => ({ x, que: 'hecho' })), datos, ahora, di);
       if (/^\s*(?:no+|todavia no|ningun\w*|nada)\b/.test(n) && w <= 5) return di('Dale, mañana te pregunto de nuevo.', { tipo: 'mas' }, { voz: 'Listo, lo dejo como estaba.' });
     }
-    if (R_CLAUDE.test(n) && /\b(?:pasa\w*|mostra\w*|deci\w*|da(?:me|le)|copia\w*|que (?:tengo|tenemos|hay)|ver)\b.*\b(?:claude|claud|clod|cloud)\b/.test(n) && !/\d|\b(?:la|el) (?:un[oa]|dos|tres|cuatro|cinco)\b/.test(n) && !/\b(?:pasale|asigna\w*)\b/.test(n)) { const l = conClaude(datos); return l.length ? mostrar(datos, di, l, 'Para ver con Claude tenés ' + (l.length === 1 ? 'una cosa' : l.length + ' cosas') + '. Copialas con el botón y pegalas en el chat.', { claude: 1 }) : di('No tenés nada anotado para ver con Claude.', { tipo: 'mas' }); }
+    if (R_CLAUDE.test(n) && /\b(?:pasa\w*|mostra\w*|deci\w*|da(?:me|le)|copia\w*|que (?:tengo|tenemos|hay)|ver)\b.*\b(?:claude|claud|clod|cloud)\b/.test(n) && !/\d|\b(?:la|el) (?:un[oa]|dos|tres|cuatro|cinco)\b/.test(n) && !/\b(?:pasale|asigna\w*)\b/.test(n)) { const l = conClaude(datos); return l.length ? mostrar(datos, di, l, 'Para ver con Claude tenés ' + (l.length === 1 ? 'una tarea' : l.length + ' tareas') + '. Copialas con el botón y pegalas en el chat.', { claude: 1 }) : di('No tenés nada anotado para ver con Claude.', { tipo: 'mas' }); }
+    { const c = preguntaContador(n, datos, ahora, di); if (c) return c; }
     if (R_INF.test(n)) return informe(datos, avatarDe(n), di);
     if (/\bcuando\b.*\b(?:hice|hicimos|termine|tache|pague|emiti|cargue|mande)\b/.test(n)) {
       const l = buscar(n.replace(/.*\b(?:hice|hicimos|termine|tache|pague|emiti|cargue|mande)\b/, ''), { agenda: cuaderno(datos).filter(x => x.h).map(paraBuscar) }).map(a => a.x).slice(0, 3);
@@ -610,8 +703,9 @@ const Isa = (() => {
     }
     if (R_CUA.test(n) && !R.anotar.test(n) && !R.agendar.test(n)) { const c = clienteDicho(n, datos), a = quienesDe(n).filter(k => k !== 'yo' && k !== 'daniela')[0], l = abiertas(datos).filter(x => (!c || norm(x.c || '') === norm(c)) && (!a || quienes(x).includes(a) || x.de === a)); return verCuaderno(datos, di, l, c || a || /\b(?:tod[oa]s?|complet[oa]|repartid[oa]s?)\b/.test(n), ahora); }
     // «ya cargué el valor fijo de la ART»: si está en el cuaderno y no en la agenda, se tacha
+    if (/^\s*ya\s+\S/.test(n)) { const f = yaElArchivo(n.replace(/^\s*ya\s+/, ''), datos, ahora, di); if (f) return f; }
     if (/^\s*ya\s+(?:(?:lo|la|los|las|me|le)\s+)?(?!hacé|emití)(?:\p{L}+[éí]|hice|puse|traje|está[n]?)(?!\p{L})/iu.test(orig) && !buscar(n.replace(/^\s*ya\s+\S+/, ''), datos).length) {
-      const l = buscar(n.replace(/^\s*ya\s+/, ''), { agenda: abiertas(datos).filter(x => x.k !== 'sug').map(paraBuscar) }).map(a => a.x);
+      const l = buscar(n.replace(/^\s*ya\s+/, ''), { agenda: abiertas(datos).concat(delContador(datos)).filter(x => x.k !== 'sug').map(paraBuscar) }).map(a => a.x);
       if (l.length === 1) return cambiar([{ x: l[0], que: 'hecho' }], datos, ahora, di);
       if (l.length > 1 && l.length < 6) return mostrar(datos, di, l, '¿Cuál de estas? Decime el número.');
     }
@@ -817,6 +911,7 @@ const Isa = (() => {
     if (e && e.tipo === 'completar') return true;
     if (R.agendar.test(n) && dijoReparto(n)) return true;
     if (e && e.tipo === 'confirmar' && e.pedido && e.pedido.que === 'libre' && w <= 9 && (dijoReparto(n) || (w < 7 && gente(n)))) return true;
+    if (R_CONTA.test(n)) return true;                      // 🧮 lo sabe la PC, no hace falta la IA
     if (pideGasto(n)) return true;                         // hablar de plata no gasta plata
     if (e && e.tipo === 'vep' && w <= 3 && cualVep(n)) return true;
     if (e && /^(?:confirmar|resumen|mas|quiso)$/.test(e.tipo) && w <= 3 && (/^(?:si+|dale|ok|okey|claro|obvio|listo|perfecto|bueno|joya|confirmo|de una|correcto|exacto|hacelo|agendalo|por supuesto)(?: (?:si|dale|por favor|gracias|daniela|agendalo|hacelo))?$/.test(n) || /^(?:no+|nop|cancelalo|cancela|dejalo|mejor no|no gracias|nada|nada mas)$/.test(n))) return true;
@@ -1290,6 +1385,6 @@ const Isa = (() => {
       return pedir('Agendo ' + nombre + ', ' + cuando + cada + '.' + ojo + (p.tuyo ? ' Es un recordatorio: lo hacés vos desde la app.' : '') + ' ¿Sí?', { f: 'agendar', a: [conRep(tit, p.rep), ms] }, p.rep ? 'Listo, ya está en tu calendario. Cuando la marques como hecha, te agendo la que sigue.' : p.titulo === VEP ? 'Listo, ya está en tu calendario. Ese día te pido la llave y lo genero yo.' : esSolo(p.titulo) ? 'Listo, ya está en tu calendario. Lo hago sola. Si ese día no prendés la PC, lo hago cuando la prendas.' : 'Listo, ya está en tu calendario.', ped, 'Te lo agendo para ' + cuando + cada + '.' + ojo + ' ¿Sí?', !propia ? undefined : [{ f: 'pendiente', a: ['CUADERNO|' + (p.nota ? 'pri|' + p.nota + '|' + p.pri + '¦con|' + p.nota + '|' + p.con + '¦agenda|' + p.nota : 'nueva|' + p.pri + '|' + p.con + '|' + sinRep(conRep(tit, p.rep)).trim())] }]);
     }
   }
-  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, quienHace, localIso, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, mejor, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
+  return { PUNTO, plazosDia, conRep, repDe, plazosDe, diaDe, ddmm, plazo, sinDia, gasto, usd, cuaderno, abiertas, repartida, porRepartir, numeradas, renglon, AVATAR, GENTE, ASIGNA, enLista, quienes, nombrar, aCargo, contestaron, conClaude, paraClaude, propuestas, hace, quienHace, noEsTuya, deContadores, delVigia, loQueFalta, diceContador, puedeCorrer, delContador, sinM, localIso, enlaceDe, cuantoDicho, SIN_CLIENTE, conPC, esVep, pideLlave, directo, deIA, mejor, entender, empezar, limpiar, norm, tiempo, horaDicha, diaDicho };
 })();
 if (typeof module !== 'undefined') module.exports = Isa;

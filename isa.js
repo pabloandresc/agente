@@ -816,11 +816,15 @@ const Isa = (() => {
   function empezar(ahora, primera, datos, contadas) {
     const h = ahora.getHours(), hoy = String(ahora.getDate()).padStart(2, '0') + '/' + String(ahora.getMonth() + 1).padStart(2, '0');
     if (primera && datos && datos.cumple === hoy) return { decir: '¡Feliz cumpleaños, Pablo! Que tengas un día hermoso. ¿Te cuento lo que tenemos para hoy?', estado: { espera: { tipo: 'resumen' } } };
-    const nuevas = ((datos && datos.novedades) || []).filter(x => !(contadas || []).includes(x.id));
+    const todas = ((datos && datos.novedades) || []).filter(x => !(contadas || []).includes(x.id)), rato = todas.find(x => /^tiempo-/.test(x.id)), nuevas = todas.filter(x => x !== rato);
     const hecho = nuevas.some(x => /^(?:ok|vep|solo)-/.test(x.id)), sig = hecho && datos.app ? datos.agenda.filter(a => a.id && !a.atrasado && esSolo(a.titulo) && a.ms > ahora.getTime() + 12 * 36e5 && a.ms < ahora.getTime() + 7 * 864e5).sort((a, b) => a.ms - b.ms)[0] : null;
     if (sig) {
       const q = 'Ya que la PC está prendida, ¿adelanto ' + EL[base(sig.titulo)] + deQuien(datos, base(sig.titulo)) + ', que estaba para ' + diaDicho(sig.ms, ahora).replace(/^(?=lunes|martes|miercoles|jueves|viernes|sabado|domingo)/, 'el ') + '?', todo = contarNovedades(nuevas).replace('¿Necesitás algo más?', q);
       return { decir: sinM(todo), voz: todo, cuenta: nuevas.map(x => x.id), estado: { espera: { tipo: 'confirmar', pregunta: q, accion: { f: 'mover', a: [sig.id, 'a', ahora.getTime() + 60000] }, listo: 'Listo. La hago en unos minutos y te cuento cómo salió.' } } };
+    }
+    if (rato) {      // ⏱️ una pregunta de sí o no: «no» descarta todo (Pablo, 31/12/2026)
+      const q = rato.texto, todo = nuevas.length ? contarNovedades(nuevas).replace('¿Necesitás algo más?', q) : 'Hola Pablo. ' + q;
+      return { decir: sinM(todo), voz: todo, cuenta: todas.map(x => x.id), estado: { espera: { tipo: 'confirmar', pregunta: q, ratos: rato.dia } } };
     }
     if (nuevas.length) return { decir: sinM(contarNovedades(nuevas)), voz: contarNovedades(nuevas), cuenta: nuevas.map(x => x.id), estado: { espera: { tipo: 'mas' } } };
     if (primera && h >= 5 && h < 13) return { decir: elegir(['Buen día, Pablo. ¿Cómo amaneciste?', 'Buen día, Pablo. ¿Dormiste bien?', '¡Buenos días! ¿Cómo arrancamos hoy?', 'Hola Pablo, buen día. ¿Cómo te levantaste?', 'Buen día, Pablo. ¿Descansaste?'], ahora), estado: { espera: { tipo: 'animo' } } };
@@ -964,7 +968,11 @@ const Isa = (() => {
     // --- lo que quedó preguntando
     const empieza = r => r.test(n);
     const pideOtra = ['hora', 'llamar', 'anotar', 'pend', 'ver', 'agendar', 'mover', 'hecho', 'hacer', 'ya', 'clave', 'vep', 'solo', 'llave', 'cuanto', 'prender', 'ayuda'].some(k => R[k].test(n));
-    if (e && e.tipo === 'confirmar') {
+    if (e && e.tipo === 'confirmar' && e.ratos) {
+      if (empieza(R.no) || R.nohacer.test(n)) return di('Un segundo…', { tipo: 'mas' }, { accion: { f: 'pendiente', a: ['TIEMPO|nada|' + e.ratos] }, listo: 'Listo, no lo cuento. ' + elegir(MAS, ahora) });
+      if (empieza(R.si)) return { ...di('Dale. Te dejé la lista en la pantalla: elegí solo los que fueron para un cliente.', { tipo: 'mas' }), verRatos: true, fin: true };
+      if (!pideOtra) return di('No te entendí. ' + e.pregunta + ' Decime sí o no.', e, { nada: true });
+    } else if (e && e.tipo === 'confirmar') {
       const libre = e.pedido && e.pedido.que === 'libre', rp = libre ? cadaCuanto(n) : null, una = libre && e.pedido.rep && R_UNA.test(n), rq = libre && !esRobot(e.pedido.titulo) ? reparto(n) : { con: '' };
       if (libre && !rq.con && !esRobot(e.pedido.titulo) && n.trim().split(/\s+/).length < 7 && !R.agendar.test(n)) rq.con = gente(n.replace(/^\s*(?:si|no)\b/, ''));      // «mejor Claude»
       const rr = rq.pri !== undefined || !!rq.con;
@@ -1171,7 +1179,7 @@ const Isa = (() => {
         case 'ver_dia': return contar(o.fecha ? dias(o.fecha, hoy) : 0);
         case 'ver_semana': return semana();
         case 'ver_atrasado': return leer('qué me quedó pendiente', null, datos, ahora);
-        case 'ver_novedades': if (o.con) return informe(datos, o.con, di); return otra((datos.todas || datos.novedades || []).length ? (datos.todas || datos.novedades).map(x => M(x.texto.replace(/\.$/, '')) + '.').join(' ') : 'No hay novedades de los robots.');
+        case 'ver_novedades': if (o.con) return informe(datos, o.con, di); return otra((datos.todas || datos.novedades || []).some(x => !/^tiempo-/.test(x.id)) ? (datos.todas || datos.novedades).filter(x => !/^tiempo-/.test(x.id)).map(x => M(x.texto.replace(/\.$/, '')) + '.').join(' ') : 'No hay novedades de los robots.');
         case 'ver_importe_facturas': return leer('cuánto son las facturas', null, datos, ahora);
         case 'hora_argentina': return leer('qué hora es en Argentina', null, datos, ahora);
         case 'buen_momento_para_llamar': return llamar();
@@ -1275,7 +1283,7 @@ const Isa = (() => {
     function contar(k) {
       if (k < 0 || k > 7) return otra('Solo veo los próximos siete días. Lo demás está en tu calendario.');
       const r = resumen(datos, ahora, k), p = k === 0 ? facturas(datos) : null;
-      const nov = k === 0 ? (datos.novedades || []).map(x => M(x.texto.replace(/\.$/, '')) + '.').join(' ') : '', falta = k === 0 ? sinLlave(datos, ahora) : [];
+      const nov = k === 0 ? (datos.novedades || []).filter(x => !/^tiempo-/.test(x.id)).map(x => M(x.texto.replace(/\.$/, '')) + '.').join(' ') : '', falta = k === 0 ? sinLlave(datos, ahora) : [];
       const mas = k === 0 ? propuestas(datos).map(x => x.pregunta.replace(/\s*¿[^?]*\?\s*$/, '') + ' Elegí el día en la pantalla.').join(' ') : '';      // «ya se puede hacer» (25/12/2026)
       const cu = k === 0 ? paraHoy(datos, ahora) : [], delCua = cu.length ? ' Del cuaderno, para hoy: ' + cu.map((x, i) => (i + 1) + ', ' + nombreDe(x)).join('; ') + '.' : '';
       const base = (nov ? nov + ' ' : '') + (mas ? mas + ' ' : '') + r.texto + (r.hay || cu.length ? '' : (r.texto ? ' ' : '') + 'Para ' + r.cuando + ' no tenés nada' + (r.otros ? ' más' : '') + '.') + delCua;

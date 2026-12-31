@@ -1,6 +1,6 @@
 // La pantalla del agente. No tiene datos: los pide a tu Google con la clave de este dispositivo, que se crea sola al conectarlo.
 // El código que da la PC es base64url de {u: dirección del agente, k: clave pública de avisos, c: código de un solo uso}.
-const VERSION = '2.23.12', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
+const VERSION = '2.23.13', VOZ = '11';                         // VOZ cambia solo si se vuelven a grabar las frases fijas
 const $ = i => document.getElementById(i), cuerpo = $('cuerpo');
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -30,7 +30,7 @@ async function pedir(u, q) {
   return r.r;
 }
 function llamar(f, ...a) { const c = con(); return c ? pedir(c.u, { k: c.clave, f, a }) : Promise.reject(new Error('Este dispositivo no está conectado.')); }
-function desconectar() { ['conexion', 'datos', 'alta', 'charlaDia', 'reloj', 'quitadas', 'colaTiempo', 'ratosDichos', 'otrosDichos', 'uso', 'prender'].forEach(k => localStorage.removeItem(k)); Cara.olvidar(); caches.delete(CAJA_VOZ); fijas.cargando = fijas.indice = null; Object.keys(mios).forEach(k => delete mios[k]); arrancar(); }
+function desconectar() { ['conexion', 'datos', 'alta', 'charlaDia', 'reloj', 'quitadas', 'colaTiempo', 'ratosDichos', 'ratosNada', 'otrosDichos', 'uso', 'prender'].forEach(k => localStorage.removeItem(k)); Cara.olvidar(); caches.delete(CAJA_VOZ); fijas.cargando = fijas.indice = null; Object.keys(mios).forEach(k => delete mios[k]); arrancar(); }
 
 // ---------------------------------------------------------------- conectar
 let pantalla = '', turno = 0;
@@ -143,9 +143,11 @@ async function inicio(callado) {
 const caja = () => { const v = el('div'); v.id = 'msj'; if (msj) v.append(msj); return v; };
 
 // 📣 Los avisos ya leídos se deslizan y se van, en este dispositivo (Pablo, 25/12/2026). «¿Cómo salió…?» los sigue contando.
-function sinQuitadas(d) { const q = memo.leer('quitadas') || []; d.todas = d.todas || d.novedades || []; d.novedades = d.todas.filter(n => !q.includes(n.id)); return d; }
+function sinQuitadas(d) { const q = memo.leer('quitadas') || []; d.todas = d.todas || d.novedades || []; d.novedades = d.todas.filter(n => !q.includes(n.id));
+  const nada = memo.leer('ratosNada') || '', hoy = diaAr(Date.now()), t = d.novedades.filter(n => /^tiempo-/.test(n.id) && n.dia < hoy && n.dia > nada).pop();      // ⏱️ la última y nunca la de hoy, que todavía corre
+  d.novedades = d.novedades.filter(n => !/^tiempo-/.test(n.id) || n === t); return d; }
 function novedad(n, dentro) {
-  const suya = ['jefe', 'diablo', 'vigia'].includes(n.quien), t = el('div', 'c nov', el('div', '', el('span', '', (suya ? '' : '📣 ') + (dentro ? 'Hay tiempo de trabajo que no sé de qué cliente es.' : n.texto)), dentro));      // lo del Jefe, el Vigía o el Abogado, con su cara
+  const suya = ['jefe', 'diablo', 'vigia'].includes(n.quien), t = el('div', 'c nov', el('div', '', el('span', '', (suya || dentro ? '' : '📣 ') + (dentro ? '' : n.texto)), dentro));      // lo del Jefe, el Vigía o el Abogado, con su cara
   if (suya) { const i = el('img', 'cara'); i.src = 'caras/' + n.quien + '.svg'; i.alt = ''; t.classList.add('de'); t.prepend(i); }
   let x0 = 0, y0 = 0, dx = 0, va = null;
   const fuera = lado => {
@@ -222,27 +224,36 @@ function cajaOtro(para, texto, listo, cerrado) {
   return c;
 }
 
-/** ⏱️ Lo que midió la PC y no supo de qué cliente era: se elige acá (Pablo, 28/12/2026). Sale por la misma fila que el reloj, también sin internet. */
-function ratosSin(d) {
-  const dichos = memo.leer('ratosDichos') || {}, todos = (d.equipo || {}).ratos || [], lista = (d.equipo || {}).para || d.nombres || [], l = todos.filter(r => !dichos[r[0]]);
+/** ⏱️ Lo que midió la PC y no supo de qué cliente era. UNA pregunta por los días anteriores: «No» descarta todo, «Sí» abre la lista (Pablo, 31/12/2026). Sale por la misma fila que el reloj, también sin internet. */
+const diaAr = ms => new Date(ms - 3 * 36e5).toISOString().slice(0, 10);
+const conY = l => [l.slice(0, -1).join(', '), l[l.length - 1]].filter(Boolean).join(' y ');
+function noEraDeNadie(dia) { memo.poner('ratosNada', dia); abiertos.delete('ratos'); }
+function ratosSin(d, tarjeta) {
+  const dichos = memo.leer('ratosDichos') || {}, nada = memo.leer('ratosNada') || '', hoy = diaAr(Date.now()), todos = (d.equipo || {}).ratos || [], lista = listaPC(d), l = todos.filter(r => !dichos[r[0]] && diaAr(r[2]) < hoy && diaAr(r[2]) > nada);
   if (!l.length || !lista.length) return null;
+  const hora = ms => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }), dia = (ms, w) => new Date(ms).toLocaleDateString('es-AR', { weekday: w || 'short', day: 'numeric' }).replace(/[.,]/g, '');
+  const dias = [...new Map(l.slice().sort((a, b) => a[2] - b[2]).map(r => [diaAr(r[2]), dia(r[2], 'long')])).values()], donde = [...new Set(l.map(r => r[1]))].sort((a, b) => a.localeCompare(b));
+  const abrir = si => { if (si) abiertos.add('ratos'); else abiertos.delete('ratos'); pintar(memo.leer('datos') || d, '', true); };
+  const no = () => {
+    const h = diaAr(Math.max(...l.map(r => r[2]))); noEraDeNadie(h);
+    memo.poner('colaTiempo', (memo.leer('colaTiempo') || []).concat('TIEMPO|nada|' + h)); mandarTiempos(); cartel('✅ Listo, no lo cuento.'); pintar(memo.leer('datos') || d, '', true);
+  };
+  const preg = el('div', '', (tarjeta ? '📣 ' : '') + 'Del ' + conY(dias) + ' quedaron ' + Isa.cuantoDicho(l.reduce((t, r) => t + r[4], 0)) + ' tuyos sin cliente (' + conY(donde) + '). ¿Hiciste alguna tarea para un cliente?');
+  if (!abiertos.has('ratos')) return el('div', '', preg, el('div', 'g', boton('No', 'm', no), boton('Sí, elegir', '', () => abrir(true))));
   const para = paraTiempo(d);
-  const hora = ms => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }), dia = ms => new Date(ms).toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric' }).replace('.', '');
   const una = r => {
-    const s = el('select'); s.setAttribute('aria-label', 'De quién es'); s.append(new Option('¿De quién?', '')); para.forEach(x => s.append(new Option(x, x))); s.append(new Option('➕ Otro cliente…', '+'), new Option('No era trabajo', '-'));
+    const s = el('select'); s.setAttribute('aria-label', 'De quién es'); s.append(new Option('¿De quién?', '')); para.forEach(x => s.append(new Option(x, x))); s.append(new Option('➕ Otro cliente…', '+'));
     const decirlo = v => {
       recordarOtro(v); if (esNuevo(v)) v = '+' + v;      // la PC todavía no lo conoce
       const vivos = {}, y = memo.leer('ratosDichos') || {}; todos.forEach(t => { if (y[t[0]]) vivos[t[0]] = 1; }); vivos[r[0]] = 1; memo.poner('ratosDichos', vivos);
       memo.poner('colaTiempo', (memo.leer('colaTiempo') || []).concat('TIEMPO|de|' + r[0] + '|' + v)); mandarTiempos();
-      cartel(v === '-' ? '✅ Listo, no lo cuento.' : '✅ ' + Isa.cuantoDicho(r[4]) + ': ' + v.replace('+', '') + '.'); s.blur(); pintar(memo.leer('datos') || d, '', true);
+      cartel('✅ ' + Isa.cuantoDicho(r[4]) + ': ' + v.replace('+', '') + '.'); s.blur(); pintar(memo.leer('datos') || d, '', true);
     };
     const otro = cajaOtro(para, '✔ Guardar', decirlo, () => { s.hidden = false; s.value = ''; });
     s.onchange = () => { if (s.value === '+') { s.hidden = true; otro.abrir(); } else if (s.value) decirlo(s.value); };
     return el('div', 'av', el('div', 'f', el('span', '', r[1][0].toUpperCase() + r[1].slice(1)), el('span', '', Isa.cuantoDicho(r[4]))), el('div', 's', dia(r[2]) + ', de ' + hora(r[2]) + ' a ' + hora(r[3])), s, otro);
   };
-  const m = el('details', 'mas', el('summary', 's', 'Elegir de quién son (' + Isa.cuantoDicho(l.reduce((t, r) => t + r[4], 0)) + ')'), ...l.map(una), el('div', 's', 'Lo que no elijas pasa solo a «Sin cliente» a la semana.'));
-  m.open = abiertos.has('ratos'); m.ontoggle = e => { e.stopPropagation(); if (m.open) abiertos.add('ratos'); else abiertos.delete('ratos'); };
-  return el('div', '', m);
+  return el('div', '', el('div', '', (tarjeta ? '📣 ' : '') + 'Elegí solo los que hiciste para un cliente.'), ...l.map(una), el('div', 'g', boton('El resto, no', 'm', no), boton('Cerrar', '', () => abrir(false))));
 }
 
 let dedo = false, ultimo = 0, luego = 0;
@@ -257,7 +268,7 @@ function pintar(d, estado, ya) {
   const mira = () => { const y = cuerpo.querySelector('[data-abierta]'); return y ? y.getBoundingClientRect().top : null; }, antes = mira();
   const h = [caja()];
   if (estado) h.push(el('p', 's', estado));
-  (d.novedades || []).forEach(n => { const t = /^tiempo-/.test(n.id), r = t ? ratosSin(d) : null; if (!t || r || !(d.equipo || {}).ratos) h.push(novedad(n, r)); });      // ya elegiste todos: el aviso se va
+  (d.novedades || []).forEach(n => { const t = /^tiempo-/.test(n.id), r = t ? ratosSin(d, true) : null; if (!t || r || !(d.equipo || {}).ratos) h.push(novedad(n, r)); });      // ya elegiste todos: el aviso se va
   if (d.ahora && !d.propuestas.some(p => p.evento === 'facturar')) h.push(el('div', 'c', el('b', '', '🧾 Las facturas de ' + d.ahora.mes), el('div', 's', d.ahora.n + ' por ' + plata(d.ahora.total)), el('div', 'g', enlace('▶️ Hacerlas ahora', d.ahora.url))));
   const av = [...avisoArt(d), ...avisosEquipo(d)];
   h.push(...av, ...(d.propuestas.length ? d.propuestas.map(p => tarjeta(p, d.ahora, Isa.conPC(d, new Date(), '', p.maximo))) : av.length ? [] : [el('div', 'c', '👌 No tenés nada para decidir hoy.')]));
@@ -857,6 +868,7 @@ async function responder(txt, otras, oido) {
   let r = Isa.entender(dicho, charla.estado, d, new Date(), oido);
   if (!r.tiempo && !IA.alcanza(dicho, charla.estado)) r = Isa.mejor(r, await pensar(dicho, d, oido));
   charla.estado = r.estado;
+  if (r.verRatos) { abiertos.add('ratos'); if (pantalla === 'inicio') pintar(memo.leer('datos'), '', true); }
   if (r.tiempo) {
     if (r.anotar) { recordarOtro(r.anotar[0]); anotarTiempo(...r.anotar); }
     if (r.reloj) recordarOtro(r.reloj.cliente);
@@ -869,6 +881,7 @@ async function responder(txt, otras, oido) {
       await llamar(r.accion.f, ...r.accion.a);
       try { for (const x of r.despues || []) await llamar(x.f, ...x.a); }      // prioridad y a cargo de quién: el evento ya está
       catch (x) { r = { ...r, listo: r.listo + ' Pero no pude guardar la prioridad ni quién la hace: ponéselas en el cuaderno.', listoVoz: 'Quedó agendado, pero sin la prioridad ni quién la hace. Ponéselas en el cuaderno.' }; }
+      if (/^TIEMPO\|nada\|/.test(r.accion.a[0])) { noEraDeNadie(r.accion.a[0].slice(12)); memo.poner('datos', sinQuitadas(memo.leer('datos'))); }
       if (/^PRENDER\|/.test(r.accion.a[0])) { memo.poner('prender', Number(r.accion.a[0].slice(8))); [90, 200, 370].forEach(s => setTimeout(() => { if (pantalla === 'inicio' && !charla.activa) inicio(); }, s * 1000)); }
       r = { ...r, decir: r.listo, voz: r.listoVoz }; charla.fresco = inicio();
       if (conCara() && typeof r.accion.a[r.accion.a.length - 1] === 'number') { await Promise.race([charla.fresco, espera(8000)]); const p = Isa.pideLlave(memo.leer('datos'), r.accion.a[r.accion.a.length - 1]); if (p) { r = { ...r, ...p }; charla.estado = r.estado; } } }
